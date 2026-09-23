@@ -241,6 +241,7 @@ Emitted when the 15 bps AUM technology fee is collected.
 * `requested_amount` — total accrued fee for this period + any previous unpaid amount (underlying denom)
 * `aum_snapshot` — TVV snapshot used for calculation (underlying denom)
 * `outstanding_amount` — remaining unpaid fee after this collection (underlying denom)
+* `forfeited_amount` — liability dropped by the gross-TVV cap in this collection; zero when the cap did not engage (underlying denom)
 * `duration_seconds` — time period covered by this collection
 
 ---

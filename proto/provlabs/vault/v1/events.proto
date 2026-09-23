@@ -394,6 +394,8 @@ message EventVaultFeeCollected {
   int64 duration_seconds = 5;
   // outstanding_amount is the amount of AUM fee that remains unpaid after this collection (e.g., "20nhash").
   string outstanding_amount = 6;
+  // forfeited_amount is the AUM fee liability dropped by the gross-value cap in this collection (e.g., "0nhash").
+  string forfeited_amount = 7;
 }
 
 // EventParamsUpdated is an event emitted when the module parameters are updated.

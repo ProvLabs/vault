@@ -380,13 +380,15 @@ func (k Keeper) PerformVaultFeeTransfer(ctx sdk.Context, vault *types.VaultAccou
 		return nil
 	}
 
-	totalOutstandingAmount, excessForfeited := capAumFeeLiability(carriedOutstanding, newFeePayment.Amount, tvv)
-	if excessForfeited {
+	totalOutstandingAmount, forfeitedAmount := capAumFeeLiability(carriedOutstanding, newFeePayment.Amount, tvv)
+	forfeited := sdk.NewCoin(vault.UnderlyingAsset, forfeitedAmount)
+	if !forfeited.IsZero() {
 		k.getLogger(ctx).Error("outstanding AUM fee exceeds gross vault value, capping and forfeiting the excess",
 			"vault", vault.GetAddress().String(),
 			"carried_outstanding", vault.OutstandingAumFee.String(),
 			"accrued_fee", newFeePayment.String(),
 			"gross_tvv", sdk.NewCoin(vault.UnderlyingAsset, tvv).String(),
+			"forfeited", forfeited.String(),
 		)
 	}
 	totalOutstanding := sdk.NewCoin(vault.UnderlyingAsset, totalOutstandingAmount)
@@ -433,18 +435,26 @@ func (k Keeper) PerformVaultFeeTransfer(ctx sdk.Context, vault *types.VaultAccou
 		totalOutstanding,
 		sdk.NewCoin(vault.UnderlyingAsset, tvv),
 		vault.OutstandingAumFee,
+		forfeited,
 		periodDuration,
 	))
 
 	return nil
 }
 
+// maxForfeitedAumFee saturates a forfeiture that overflows math.Int, since the value only feeds the fee event.
+var maxForfeitedAumFee = sdkmath.NewIntFromBigInt(new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), sdkmath.MaxBitLen), big.NewInt(1)))
+
 // capAumFeeLiability adds the newly accrued fee to the balance carried from prior periods, bounded
-// by the vault's gross TVV, and reports whether any excess was forfeited to honor that bound.
-func capAumFeeLiability(carried, accrued, grossTVV sdkmath.Int) (sdkmath.Int, bool) {
+// by the vault's gross TVV, and returns the excess forfeited to honor that bound.
+func capAumFeeLiability(carried, accrued, grossTVV sdkmath.Int) (capped, forfeited sdkmath.Int) {
 	boundedCarried := sdkmath.MinInt(carried, grossTVV)
 	boundedAccrued := sdkmath.MinInt(accrued, grossTVV.Sub(boundedCarried))
-	return boundedCarried.Add(boundedAccrued), boundedCarried.LT(carried) || boundedAccrued.LT(accrued)
+	forfeited, err := carried.Sub(boundedCarried).SafeAdd(accrued.Sub(boundedAccrued))
+	if err != nil {
+		forfeited = maxForfeitedAumFee
+	}
+	return boundedCarried.Add(boundedAccrued), forfeited
 }
 
 // sendAUMFee transfers the fee from the vault's principal marker to the fee collector inside a

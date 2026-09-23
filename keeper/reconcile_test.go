@@ -83,6 +83,7 @@ func (s *TestSuite) TestKeeper_ReconcileVault() {
 					sdk.NewCoin(underlying.Denom, sdkmath.NewInt(256_919)),
 					sdk.NewCoin(underlying.Denom, sdkmath.NewInt(256_919)),
 					sdk.NewCoin(underlying.Denom, sdkmath.ZeroInt()),
+					sdk.NewCoin(underlying.Denom, sdkmath.ZeroInt()),
 					5_184_000,
 				)
 
@@ -125,6 +126,7 @@ func (s *TestSuite) TestKeeper_ReconcileVault() {
 					sdk.NewCoin(underlying.Denom, sdkmath.NewInt(959_737_096)),
 					sdk.NewCoin(underlying.Denom, sdkmath.NewInt(236_647)),
 					sdk.NewCoin(underlying.Denom, sdkmath.NewInt(236_647)),
+					sdk.NewCoin(underlying.Denom, sdkmath.ZeroInt()),
 					sdk.NewCoin(underlying.Denom, sdkmath.ZeroInt()),
 					5_184_000,
 				)
@@ -2396,6 +2398,7 @@ func (s *TestSuite) TestKeeper_PerformVaultFeeTransfer() {
 						sdk.NewCoin(underlyingDenom, tc.expectedCollected),
 						sdk.NewCoin(underlyingDenom, tc.expectedFeeTotal),
 						sdk.NewCoin(underlyingDenom, tc.expectedOutstanding),
+						sdk.NewCoin(underlyingDenom, sdkmath.ZeroInt()),
 						int64(60*24*time.Hour/time.Second),
 					)
 					s.Assert().Equal(normalizeEvent(expectedEv), ev, "EventVaultFeeCollected mismatch: aum snapshot should equal gross TVV (held 1,000,000,000 priced 1:1 plus underlying liquidity)")
@@ -2474,84 +2477,92 @@ func (s *TestSuite) TestKeeper_capAumFeeLiability() {
 	ceiling := maxValidNAVPrice()
 
 	tests := []struct {
-		name            string
-		carried         sdkmath.Int
-		accrued         sdkmath.Int
-		grossTVV        sdkmath.Int
-		expected        sdkmath.Int
-		expectForfeited bool
+		name              string
+		carried           sdkmath.Int
+		accrued           sdkmath.Int
+		grossTVV          sdkmath.Int
+		expected          sdkmath.Int
+		expectedForfeited sdkmath.Int
 	}{
 		{
-			name:            "nothing carried and nothing accrued stays at zero",
-			carried:         sdkmath.ZeroInt(),
-			accrued:         sdkmath.ZeroInt(),
-			grossTVV:        sdkmath.NewInt(1_000_000),
-			expected:        sdkmath.ZeroInt(),
-			expectForfeited: false,
+			name:              "nothing carried and nothing accrued stays at zero",
+			carried:           sdkmath.ZeroInt(),
+			accrued:           sdkmath.ZeroInt(),
+			grossTVV:          sdkmath.NewInt(1_000_000),
+			expected:          sdkmath.ZeroInt(),
+			expectedForfeited: sdkmath.ZeroInt(),
 		},
 		{
-			name:            "carried plus accrued below gross TVV accumulates untouched",
-			carried:         sdkmath.NewInt(300_000),
-			accrued:         sdkmath.NewInt(200_000),
-			grossTVV:        sdkmath.NewInt(1_000_000),
-			expected:        sdkmath.NewInt(500_000),
-			expectForfeited: false,
+			name:              "carried plus accrued below gross TVV accumulates untouched",
+			carried:           sdkmath.NewInt(300_000),
+			accrued:           sdkmath.NewInt(200_000),
+			grossTVV:          sdkmath.NewInt(1_000_000),
+			expected:          sdkmath.NewInt(500_000),
+			expectedForfeited: sdkmath.ZeroInt(),
 		},
 		{
-			name:            "carried plus accrued exactly equal to gross TVV forfeits nothing",
-			carried:         sdkmath.NewInt(900_000),
-			accrued:         sdkmath.NewInt(100_000),
-			grossTVV:        sdkmath.NewInt(1_000_000),
-			expected:        sdkmath.NewInt(1_000_000),
-			expectForfeited: false,
+			name:              "carried plus accrued exactly equal to gross TVV forfeits nothing",
+			carried:           sdkmath.NewInt(900_000),
+			accrued:           sdkmath.NewInt(100_000),
+			grossTVV:          sdkmath.NewInt(1_000_000),
+			expected:          sdkmath.NewInt(1_000_000),
+			expectedForfeited: sdkmath.ZeroInt(),
 		},
 		{
-			name:            "accrual that overshoots the remaining headroom is trimmed to gross TVV",
-			carried:         sdkmath.NewInt(900_000),
-			accrued:         sdkmath.NewInt(250_000),
-			grossTVV:        sdkmath.NewInt(1_000_000),
-			expected:        sdkmath.NewInt(1_000_000),
-			expectForfeited: true,
+			name:              "accrual that overshoots the remaining headroom is trimmed to gross TVV",
+			carried:           sdkmath.NewInt(900_000),
+			accrued:           sdkmath.NewInt(250_000),
+			grossTVV:          sdkmath.NewInt(1_000_000),
+			expected:          sdkmath.NewInt(1_000_000),
+			expectedForfeited: sdkmath.NewInt(150_000),
 		},
 		{
-			name:            "carried balance already above gross TVV is pulled back down to it",
-			carried:         sdkmath.NewInt(5_000_000),
-			accrued:         sdkmath.NewInt(1),
-			grossTVV:        sdkmath.NewInt(1_000_000),
-			expected:        sdkmath.NewInt(1_000_000),
-			expectForfeited: true,
+			name:              "carried balance already above gross TVV is pulled back down to it",
+			carried:           sdkmath.NewInt(5_000_000),
+			accrued:           sdkmath.NewInt(1),
+			grossTVV:          sdkmath.NewInt(1_000_000),
+			expected:          sdkmath.NewInt(1_000_000),
+			expectedForfeited: sdkmath.NewInt(4_000_001),
 		},
 		{
-			name:            "carried balance at the 256-bit ceiling caps without overflowing",
-			carried:         ceiling,
-			accrued:         sdkmath.NewInt(1_000),
-			grossTVV:        sdkmath.NewInt(1_000_000),
-			expected:        sdkmath.NewInt(1_000_000),
-			expectForfeited: true,
+			name:              "carried balance at the 256-bit ceiling caps without overflowing",
+			carried:           ceiling,
+			accrued:           sdkmath.NewInt(1_000),
+			grossTVV:          sdkmath.NewInt(1_000_000),
+			expected:          sdkmath.NewInt(1_000_000),
+			expectedForfeited: ceiling.Sub(sdkmath.NewInt(1_000_000)).Add(sdkmath.NewInt(1_000)),
 		},
 		{
-			name:            "accrual at the 256-bit ceiling caps without overflowing",
-			carried:         sdkmath.ZeroInt(),
-			accrued:         ceiling,
-			grossTVV:        sdkmath.NewInt(1_000_000),
-			expected:        sdkmath.NewInt(1_000_000),
-			expectForfeited: true,
+			name:              "accrual at the 256-bit ceiling caps without overflowing",
+			carried:           sdkmath.ZeroInt(),
+			accrued:           ceiling,
+			grossTVV:          sdkmath.NewInt(1_000_000),
+			expected:          sdkmath.NewInt(1_000_000),
+			expectedForfeited: ceiling.Sub(sdkmath.NewInt(1_000_000)),
 		},
 		{
-			name:            "gross TVV at the 256-bit ceiling leaves a ceiling carry intact",
-			carried:         ceiling,
-			accrued:         sdkmath.ZeroInt(),
-			grossTVV:        ceiling,
-			expected:        ceiling,
-			expectForfeited: false,
+			name:              "gross TVV at the 256-bit ceiling leaves a ceiling carry intact",
+			carried:           ceiling,
+			accrued:           sdkmath.ZeroInt(),
+			grossTVV:          ceiling,
+			expected:          ceiling,
+			expectedForfeited: sdkmath.ZeroInt(),
 		},
 		{
-			name:            "an empty vault forfeits the entire liability",
-			carried:         sdkmath.NewInt(750_000),
-			accrued:         sdkmath.NewInt(25_000),
-			grossTVV:        sdkmath.ZeroInt(),
-			expected:        sdkmath.ZeroInt(),
-			expectForfeited: true,
+			name:              "an empty vault forfeits the entire liability",
+			carried:           sdkmath.NewInt(750_000),
+			accrued:           sdkmath.NewInt(25_000),
+			grossTVV:          sdkmath.ZeroInt(),
+			expected:          sdkmath.ZeroInt(),
+			expectedForfeited: sdkmath.NewInt(775_000),
+		},
+		{
+			name:              "a forfeiture beyond the 256-bit ceiling saturates instead of panicking",
+			carried:           ceiling,
+			accrued:           sdkmath.NewInt(2_000_000),
+			grossTVV:          sdkmath.NewInt(1_000_000),
+			expected:          sdkmath.NewInt(1_000_000),
+			expectedForfeited: ceiling,
 		},
 	}
 
@@ -2559,7 +2570,7 @@ func (s *TestSuite) TestKeeper_capAumFeeLiability() {
 		s.Run(tc.name, func() {
 			capped, forfeited := s.k.TestAccessor_capAumFeeLiability(s.T(), tc.carried, tc.accrued, tc.grossTVV)
 			s.Assert().Equal(tc.expected.String(), capped.String(), "capped liability for carried %s plus accrued %s against gross TVV %s", tc.carried, tc.accrued, tc.grossTVV)
-			s.Assert().Equal(tc.expectForfeited, forfeited, "forfeiture flag for carried %s plus accrued %s against gross TVV %s", tc.carried, tc.accrued, tc.grossTVV)
+			s.Assert().Equal(tc.expectedForfeited.String(), forfeited.String(), "forfeited liability for carried %s plus accrued %s against gross TVV %s", tc.carried, tc.accrued, tc.grossTVV)
 			s.Assert().False(capped.GT(tc.grossTVV), "capped liability %s must never exceed gross TVV %s", capped, tc.grossTVV)
 		})
 	}
@@ -2623,6 +2634,7 @@ func (s *TestSuite) TestKeeper_PerformVaultFeeTransfer_RejectedTransferLeavesFee
 				sdk.NewCoin(underlyingDenom, accruedFee),
 				sdk.NewCoin(underlyingDenom, deposit),
 				sdk.NewCoin(underlyingDenom, tc.expectedOutstanding),
+				sdk.NewCoin(underlyingDenom, sdkmath.ZeroInt()),
 				int64(feePeriod/time.Second),
 			))
 		})
@@ -2642,26 +2654,31 @@ func (s *TestSuite) TestKeeper_PerformVaultFeeTransfer_CapsOutstandingFeeAtGross
 		name                string
 		halfYearPeriods     int
 		expectedOutstanding sdkmath.Int
+		expectedForfeited   sdkmath.Int
 	}{
 		{
 			name:                "one uncollectable period accrues half the vault value",
 			halfYearPeriods:     1,
 			expectedOutstanding: halfYearFeeAtMaxBips,
+			expectedForfeited:   sdkmath.ZeroInt(),
 		},
 		{
 			name:                "two uncollectable periods accrue exactly the vault value",
 			halfYearPeriods:     2,
 			expectedOutstanding: deposit,
+			expectedForfeited:   sdkmath.ZeroInt(),
 		},
 		{
 			name:                "a third uncollectable period is capped at the vault value",
 			halfYearPeriods:     3,
 			expectedOutstanding: deposit,
+			expectedForfeited:   halfYearFeeAtMaxBips,
 		},
 		{
 			name:                "a decade of uncollectable periods stays capped at the vault value",
 			halfYearPeriods:     20,
 			expectedOutstanding: deposit,
+			expectedForfeited:   halfYearFeeAtMaxBips,
 		},
 	}
 
@@ -2674,6 +2691,7 @@ func (s *TestSuite) TestKeeper_PerformVaultFeeTransfer_CapsOutstandingFeeAtGross
 			s.revokeTechFeeAttribute()
 
 			for period := 1; period <= tc.halfYearPeriods; period++ {
+				s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
 				s.SetCtxBlockTime(s.ctx.BlockTime().Add(halfYear))
 				s.Require().NoError(s.k.PerformVaultFeeTransfer(s.ctx, vault),
 					"an uncollectable AUM fee must not fail the transfer on half-year period %d", period)
@@ -2693,6 +2711,16 @@ func (s *TestSuite) TestKeeper_PerformVaultFeeTransfer_CapsOutstandingFeeAtGross
 			s.Require().Equal(grossTVV.Sub(tc.expectedOutstanding).String(), netTVV.String(),
 				"net TVV must be gross minus the capped liability rather than a zero floored over an oversized liability")
 			s.assertBalance(vault.PrincipalMarkerAddress(), underlyingDenom, deposit)
+
+			s.requireTypedEventEmitted(types.NewEventVaultFeeCollected(
+				vault.GetAddress().String(),
+				sdk.NewCoin(underlyingDenom, sdkmath.ZeroInt()),
+				sdk.NewCoin(underlyingDenom, tc.expectedOutstanding),
+				sdk.NewCoin(underlyingDenom, deposit),
+				sdk.NewCoin(underlyingDenom, tc.expectedOutstanding),
+				sdk.NewCoin(underlyingDenom, tc.expectedForfeited),
+				int64(halfYear/time.Second),
+			))
 		})
 	}
 }

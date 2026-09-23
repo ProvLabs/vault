@@ -175,6 +175,7 @@ func (s *TestSuite) TestKeeper_ProcessPendingSwapOuts() {
 					AumSnapshot:       "50ylds",
 					DurationSeconds:   testBlockTime.Unix() - 1,
 					OutstandingAmount: "0ylds",
+					ForfeitedAmount:   "0ylds",
 				})
 				s.Require().NoError(err, "TypedEventToEvent should not error for EventVaultFeeCollected")
 				expectedEvents = append(expectedEvents, feeEvent)

@@ -1608,11 +1608,12 @@ func expectedWithSimpleAPY(baseAmt sdkmath.Int, rateStr string, seconds int64) (
 }
 
 // createVaultFeeCollectedEvent constructs the expected EventVaultFeeCollected event.
-func createVaultFeeCollectedEvent(vaultAddr sdk.AccAddress, aumSnapshot, collected, requested, outstanding sdk.Coin, duration int64) sdk.Event {
+func createVaultFeeCollectedEvent(vaultAddr sdk.AccAddress, aumSnapshot, collected, requested, outstanding, forfeited sdk.Coin, duration int64) sdk.Event {
 	return sdk.NewEvent("provlabs.vault.v1.EventVaultFeeCollected",
 		sdk.NewAttribute("aum_snapshot", aumSnapshot.String()),
 		sdk.NewAttribute("collected_amount", collected.String()),
 		sdk.NewAttribute("duration_seconds", fmt.Sprintf("%v", duration)),
+		sdk.NewAttribute("forfeited_amount", forfeited.String()),
 		sdk.NewAttribute("outstanding_amount", outstanding.String()),
 		sdk.NewAttribute("requested_amount", requested.String()),
 		sdk.NewAttribute("vault_address", vaultAddr.String()),

@@ -46,13 +46,13 @@ func (gs GenesisState) Validate() error {
 		}
 		payoutQueueAddrs[entry.Addr] = true
 
-		expectedPeriodTimeout := uint64(v.PeriodTimeout) //nolint:gosec // G115: PeriodTimeout is validated non-negative.
-		if entry.Time != expectedPeriodTimeout {
-			return fmt.Errorf("payout timeout queue time mismatch for vault %s: expected %d, got %d", entry.Addr, expectedPeriodTimeout, entry.Time)
-		}
-
 		if entry.Time > math.MaxInt64 {
 			return fmt.Errorf("payout timeout queue entry at index %d has time %d which exceeds max int64", i, entry.Time)
+		}
+
+		expectedPeriodTimeout := uint64(v.PeriodTimeout) //nolint:gosec // G115: the vault passed Validate, which rejects a negative PeriodTimeout.
+		if entry.Time != expectedPeriodTimeout {
+			return fmt.Errorf("payout timeout queue time mismatch for vault %s: expected %d, got %d", entry.Addr, expectedPeriodTimeout, entry.Time)
 		}
 	}
 
@@ -92,13 +92,13 @@ func (gs GenesisState) Validate() error {
 		}
 		feeQueueAddrs[entry.Addr] = true
 
-		expectedFeePeriodTimeout := uint64(v.FeePeriodTimeout) //nolint:gosec // G115: FeePeriodTimeout is validated non-negative.
-		if entry.Time != expectedFeePeriodTimeout {
-			return fmt.Errorf("fee timeout queue time mismatch for vault %s: expected %d, got %d", entry.Addr, expectedFeePeriodTimeout, entry.Time)
-		}
-
 		if entry.Time > math.MaxInt64 {
 			return fmt.Errorf("fee timeout queue entry at index %d has time %d which exceeds max int64", i, entry.Time)
+		}
+
+		expectedFeePeriodTimeout := uint64(v.FeePeriodTimeout) //nolint:gosec // G115: the vault passed Validate, which rejects a negative FeePeriodTimeout.
+		if entry.Time != expectedFeePeriodTimeout {
+			return fmt.Errorf("fee timeout queue time mismatch for vault %s: expected %d, got %d", entry.Addr, expectedFeePeriodTimeout, entry.Time)
 		}
 	}
 

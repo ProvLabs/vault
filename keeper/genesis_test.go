@@ -94,13 +94,7 @@ func (s *TestSuite) TestInitGenesis_PanicOnInvalidTimeout() {
 			name: "payout timeout exceeds max int64",
 			genState: &types.GenesisState{
 				Params: types.DefaultParams(),
-				Vaults: []types.VaultAccount{
-					func() types.VaultAccount {
-						v := vault
-						v.PeriodTimeout = math.MinInt64
-						return v
-					}(),
-				},
+				Vaults: []types.VaultAccount{vault},
 				PayoutTimeoutQueue: []types.QueueEntry{
 					{Time: uint64(math.MaxInt64) + 1, Addr: vaultAddr},
 				},
@@ -111,13 +105,7 @@ func (s *TestSuite) TestInitGenesis_PanicOnInvalidTimeout() {
 			name: "fee timeout exceeds max int64",
 			genState: &types.GenesisState{
 				Params: types.DefaultParams(),
-				Vaults: []types.VaultAccount{
-					func() types.VaultAccount {
-						v := vault
-						v.FeePeriodTimeout = math.MinInt64
-						return v
-					}(),
-				},
+				Vaults: []types.VaultAccount{vault},
 				FeeTimeoutQueue: []types.QueueEntry{
 					{Time: uint64(math.MaxInt64) + 1, Addr: vaultAddr},
 				},

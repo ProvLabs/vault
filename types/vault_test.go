@@ -662,6 +662,36 @@ func TestVaultAccount_Validate(t *testing.T) {
 			expectedErr: "fee period timeout cannot be negative",
 		},
 		{
+			name: "period timeout at the most negative int64",
+			vaultAccount: types.VaultAccount{
+				BaseAccount:         baseAcc,
+				Admin:               validAdmin,
+				TotalShares:         sdk.NewInt64Coin(validDenom, 0),
+				UnderlyingAsset:     "uusd",
+				PaymentDenom:        "uusd",
+				CurrentInterestRate: "0.0",
+				DesiredInterestRate: "0.0",
+				PeriodTimeout:       stdmath.MinInt64,
+				OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
+			},
+			expectedErr: "period timeout cannot be negative",
+		},
+		{
+			name: "fee period timeout at the most negative int64",
+			vaultAccount: types.VaultAccount{
+				BaseAccount:         baseAcc,
+				Admin:               validAdmin,
+				TotalShares:         sdk.NewInt64Coin(validDenom, 0),
+				UnderlyingAsset:     "uusd",
+				PaymentDenom:        "uusd",
+				CurrentInterestRate: "0.0",
+				DesiredInterestRate: "0.0",
+				FeePeriodTimeout:    stdmath.MinInt64,
+				OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
+			},
+			expectedErr: "fee period timeout cannot be negative",
+		},
+		{
 			name: "outstanding AUM fee denom mismatch",
 			vaultAccount: types.VaultAccount{
 				BaseAccount:         baseAcc,

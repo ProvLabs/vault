@@ -86,7 +86,7 @@ func TestGenesisState_Validate(t *testing.T) {
 			expectedErr: "invalid payout timeout queue address at index 0",
 		},
 		{
-			name: "time exceeds max int64 in payout timeout queue",
+			name: "vault with the most negative period timeout fails on the vault before the payout timeout queue is compared",
 			genState: types.GenesisState{
 				Params: types.DefaultParams(),
 				Vaults: []types.VaultAccount{
@@ -96,6 +96,17 @@ func TestGenesisState_Validate(t *testing.T) {
 						return v
 					}(),
 				},
+				PayoutTimeoutQueue: []types.QueueEntry{
+					{Time: uint64(math.MaxInt64) + 1, Addr: validAddr},
+				},
+			},
+			expectedErr: "invalid vault at index 0: period timeout cannot be negative",
+		},
+		{
+			name: "time exceeds max int64 in payout timeout queue",
+			genState: types.GenesisState{
+				Params: types.DefaultParams(),
+				Vaults: []types.VaultAccount{validVault},
 				PayoutTimeoutQueue: []types.QueueEntry{
 					{Time: uint64(math.MaxInt64) + 1, Addr: validAddr},
 				},
@@ -132,13 +143,7 @@ func TestGenesisState_Validate(t *testing.T) {
 			name: "time exceeds max int64 in fee timeout queue",
 			genState: types.GenesisState{
 				Params: types.DefaultParams(),
-				Vaults: []types.VaultAccount{
-					func() types.VaultAccount {
-						v := validVault
-						v.FeePeriodTimeout = math.MinInt64
-						return v
-					}(),
-				},
+				Vaults: []types.VaultAccount{validVault},
 				FeeTimeoutQueue: []types.QueueEntry{
 					{Time: uint64(math.MaxInt64) + 1, Addr: validAddr},
 				},

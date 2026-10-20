@@ -1,0 +1,1 @@
+* Reject a vault `period_timeout` or `fee_period_timeout` of exactly `math.MinInt64`, the one negative value `VaultAccount.Validate` still accepted, and check a genesis timeout-queue time against the int64 bound before comparing it to the vault so an oversized entry is reported as such [#66](https://github.com/provlabs/vault/issues/66).

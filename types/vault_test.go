@@ -760,7 +760,7 @@ func TestVaultAccount_Validate(t *testing.T) {
 				OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
 				MinSwapInValue:      "abc",
 			},
-			expectedErr: "failed to validate swap-in limits: invalid min value: abc",
+			expectedErr: "failed to validate swap-in limits: invalid min value: must be a valid integer",
 		},
 		{
 			name: "invalid swap-out limits",
@@ -1588,13 +1588,25 @@ func TestValidateSwapLimits(t *testing.T) {
 			name:        "invalid - min not an integer",
 			min:         "abc",
 			max:         "",
-			expectedErr: "invalid min value: abc",
+			expectedErr: "invalid min value: must be a valid integer",
 		},
 		{
 			name:        "invalid - max not an integer",
 			min:         "",
 			max:         "1.5",
-			expectedErr: "invalid max value: 1.5",
+			expectedErr: "invalid max value: must be a valid integer",
+		},
+		{
+			name:        "invalid - min is a hexadecimal literal",
+			min:         "0x10",
+			max:         "",
+			expectedErr: "invalid min value: must be a valid integer",
+		},
+		{
+			name:        "invalid - max is an underscore-separated literal",
+			min:         "",
+			max:         "1_000",
+			expectedErr: "invalid max value: must be a valid integer",
 		},
 		{
 			name:        "invalid - min is negative",

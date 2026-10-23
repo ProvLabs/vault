@@ -2,6 +2,8 @@ package types
 
 import (
 	fmt "fmt"
+	"math/big"
+	"strings"
 
 	sdkmath "cosmossdk.io/math"
 )
@@ -32,4 +34,38 @@ func ValidateDecStringLength(field, value string) error {
 		return fmt.Errorf("invalid %s: must be at most %d characters", field, MaxDecStringLength)
 	}
 	return nil
+}
+
+// ParseIntString parses a caller-supplied integer string as base-10, accepting only an optional
+// leading minus sign followed by decimal digits. math.Int's own parser auto-detects the base, so a
+// hexadecimal, binary, underscore-separated, or leading-zero octal literal would otherwise be
+// silently read as a different quantity. Errors name the field rather than echoing the value.
+func ParseIntString(field, value string) (sdkmath.Int, error) {
+	if err := ValidateIntStringLength(field, value); err != nil {
+		return sdkmath.Int{}, err
+	}
+	invalidErr := fmt.Errorf("invalid %s: must be a valid integer", field)
+	if !isDecimalIntegerLiteral(value) {
+		return sdkmath.Int{}, invalidErr
+	}
+	parsed, ok := new(big.Int).SetString(value, 10)
+	if !ok || parsed.BitLen() > sdkmath.MaxBitLen {
+		return sdkmath.Int{}, invalidErr
+	}
+	return sdkmath.NewIntFromBigInt(parsed), nil
+}
+
+// isDecimalIntegerLiteral reports whether value is an optional minus sign followed by one or more
+// ASCII decimal digits, with no base prefix, separator, sign variant, or surrounding whitespace.
+func isDecimalIntegerLiteral(value string) bool {
+	digits := strings.TrimPrefix(value, "-")
+	if digits == "" {
+		return false
+	}
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

@@ -641,6 +641,53 @@ func (s *TestSuite) TestQueryServer_EstimateSwapOut() {
 			UnexpectedErrSubstrs: []string{reflectableSharesInput},
 		},
 		{
+			Name:  "hexadecimal shares literal is rejected instead of being estimated as 16 shares",
+			Setup: setupVault,
+			Req: &types.QueryEstimateSwapOutRequest{
+				VaultAddress: vaultAddr.String(),
+				Shares:       "0x10",
+			},
+			ExpectedErrSubstrs: []string{"invalid shares amount: must be a valid integer", "InvalidArgument"},
+		},
+		{
+			Name:  "octal shares literal is rejected instead of being estimated as 8 shares",
+			Setup: setupVault,
+			Req: &types.QueryEstimateSwapOutRequest{
+				VaultAddress: vaultAddr.String(),
+				Shares:       "0o10",
+			},
+			ExpectedErrSubstrs: []string{"invalid shares amount: must be a valid integer", "InvalidArgument"},
+		},
+		{
+			Name:  "binary shares literal is rejected instead of being estimated as 2 shares",
+			Setup: setupVault,
+			Req: &types.QueryEstimateSwapOutRequest{
+				VaultAddress: vaultAddr.String(),
+				Shares:       "0b10",
+			},
+			ExpectedErrSubstrs: []string{"invalid shares amount: must be a valid integer", "InvalidArgument"},
+		},
+		{
+			Name:  "underscore-separated shares literal is rejected instead of being estimated as 1000 shares",
+			Setup: setupVault,
+			Req: &types.QueryEstimateSwapOutRequest{
+				VaultAddress: vaultAddr.String(),
+				Shares:       "1_000",
+			},
+			ExpectedErrSubstrs: []string{"invalid shares amount: must be a valid integer", "InvalidArgument"},
+		},
+		{
+			Name:  "leading-zero shares literal is read as decimal, not octal",
+			Setup: setupFundedVault,
+			Req: &types.QueryEstimateSwapOutRequest{
+				VaultAddress: vaultAddr.String(),
+				Shares:       "0" + sharesToSwap.Amount.String(),
+			},
+			ExpectedResp: &types.QueryEstimateSwapOutResponse{
+				Assets: sdk.NewInt64Coin(underlyingDenom, 100),
+			},
+		},
+		{
 			Name:  "fails with negative shares",
 			Setup: setupVault,
 			Req: &types.QueryEstimateSwapOutRequest{

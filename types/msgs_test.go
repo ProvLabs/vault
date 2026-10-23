@@ -166,7 +166,7 @@ func TestMsgCreateVaultRequest_ValidateBasic(t *testing.T) {
 				UnderlyingAsset: "uusd",
 				MinSwapInValue:  "abc",
 			},
-			expectedErr: fmt.Errorf("invalid swap-in limits: invalid min value: abc"),
+			expectedErr: fmt.Errorf("invalid swap-in limits: invalid min value: must be a valid integer"),
 		},
 		{
 			name: "negative min swap in",

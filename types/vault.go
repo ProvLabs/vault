@@ -151,13 +151,10 @@ func (v VaultAccount) Clone() *VaultAccount {
 func ValidateSwapLimits(minStr, maxStr string) error {
 	var minVal sdkmath.Int
 	if minStr != "" {
-		if err := ValidateIntStringLength("min value", minStr); err != nil {
+		var err error
+		minVal, err = ParseIntString("min value", minStr)
+		if err != nil {
 			return err
-		}
-		var ok bool
-		minVal, ok = sdkmath.NewIntFromString(minStr)
-		if !ok {
-			return fmt.Errorf("invalid min value: %s", minStr)
 		}
 		if minVal.IsNegative() {
 			return fmt.Errorf("min value must be non-negative: %s", minStr)
@@ -167,12 +164,9 @@ func ValidateSwapLimits(minStr, maxStr string) error {
 	}
 
 	if maxStr != "" {
-		if err := ValidateIntStringLength("max value", maxStr); err != nil {
+		maxVal, err := ParseIntString("max value", maxStr)
+		if err != nil {
 			return err
-		}
-		maxVal, ok := sdkmath.NewIntFromString(maxStr)
-		if !ok {
-			return fmt.Errorf("invalid max value: %s", maxStr)
 		}
 		if maxVal.IsNegative() {
 			return fmt.Errorf("max value must be non-negative: %s", maxStr)

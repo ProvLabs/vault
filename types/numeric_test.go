@@ -116,3 +116,125 @@ func maxRepresentableIntString(t *testing.T) string {
 	require.LessOrEqual(t, len(s), types.MaxIntStringLength, "MaxIntStringLength must admit the largest representable math.Int %s", s)
 	return s
 }
+
+func TestParseIntString(t *testing.T) {
+	tests := []struct {
+		name      string
+		value     string
+		expInt    string
+		expErr    string
+		expEchoed bool
+	}{
+		{
+			name:   "plain decimal amount is parsed",
+			value:  "100000000000",
+			expInt: "100000000000",
+		},
+		{
+			name:   "zero is parsed",
+			value:  "0",
+			expInt: "0",
+		},
+		{
+			name:   "leading zeros are read as decimal, not octal",
+			value:  "0017",
+			expInt: "17",
+		},
+		{
+			name:   "negative decimal amount is parsed so the caller can apply its own sign policy",
+			value:  "-100",
+			expInt: "-100",
+		},
+		{
+			name:   "largest representable math.Int is parsed",
+			value:  maxRepresentableIntString(t),
+			expInt: maxRepresentableIntString(t),
+		},
+		{
+			name:   "empty string is rejected",
+			value:  "",
+			expErr: "invalid shares amount: must be a valid integer",
+		},
+		{
+			name:   "lone minus sign is rejected",
+			value:  "-",
+			expErr: "invalid shares amount: must be a valid integer",
+		},
+		{
+			name:   "double minus sign is rejected",
+			value:  "--5",
+			expErr: "invalid shares amount: must be a valid integer",
+		},
+		{
+			name:   "explicit plus sign is rejected",
+			value:  "+5",
+			expErr: "invalid shares amount: must be a valid integer",
+		},
+		{
+			name:   "hexadecimal literal is rejected instead of being read as 16",
+			value:  "0x10",
+			expErr: "invalid shares amount: must be a valid integer",
+		},
+		{
+			name:   "octal literal is rejected instead of being read as 8",
+			value:  "0o10",
+			expErr: "invalid shares amount: must be a valid integer",
+		},
+		{
+			name:   "binary literal is rejected instead of being read as 2",
+			value:  "0b10",
+			expErr: "invalid shares amount: must be a valid integer",
+		},
+		{
+			name:   "underscore-separated literal is rejected instead of being read as 1000",
+			value:  "1_000",
+			expErr: "invalid shares amount: must be a valid integer",
+		},
+		{
+			name:   "decimal point is rejected",
+			value:  "1.5",
+			expErr: "invalid shares amount: must be a valid integer",
+		},
+		{
+			name:   "surrounding whitespace is rejected",
+			value:  " 5 ",
+			expErr: "invalid shares amount: must be a valid integer",
+		},
+		{
+			name:   "non-ASCII digits are rejected",
+			value:  "١٢٣",
+			expErr: "invalid shares amount: must be a valid integer",
+		},
+		{
+			name:   "value beyond the math.Int bit length is rejected",
+			value:  "1" + strings.Repeat("0", 78),
+			expErr: "invalid shares amount: must be a valid integer",
+		},
+		{
+			name:   "over-length string is rejected by the length bound first",
+			value:  strings.Repeat("9", types.MaxIntStringLength+1),
+			expErr: "invalid shares amount: must be at most 80 characters",
+		},
+		{
+			name:      "malformed value is not echoed into the error",
+			value:     "bogus-<echo-probe>",
+			expErr:    "invalid shares amount: must be a valid integer",
+			expEchoed: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := types.ParseIntString("shares amount", tc.value)
+			if tc.expErr == "" {
+				require.NoError(t, err, "ParseIntString should accept %q", tc.value)
+				assert.Equal(t, tc.expInt, parsed.String(), "ParseIntString result for %q", tc.value)
+				return
+			}
+			require.EqualError(t, err, tc.expErr, "ParseIntString error for %q", tc.value)
+			if tc.expEchoed {
+				assert.NotContains(t, err.Error(), tc.value, "ParseIntString must not echo the caller-supplied value")
+			}
+		})
+	}
+}

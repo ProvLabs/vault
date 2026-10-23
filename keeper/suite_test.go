@@ -1650,16 +1650,20 @@ func buildSingleVaultGenesisState(shareDenom, underlying, admin string, navs []t
 	}
 }
 
-// buildSingleVaultPendingSwapOutGenesisState constructs a GenesisState containing one vault and a
-// single pending swap-out queue entry without touching chain state. Use this to prepare a genesis
+// genesisPendingSwapOutLatestSequenceNumber is the pending swap-out sequence every
+// genesis fixture built by buildSingleVaultPendingSwapOutGenesisState carries.
+const genesisPendingSwapOutLatestSequenceNumber uint64 = 55
+
+// buildSingleVaultPendingSwapOutGenesisState constructs a GenesisState containing one vault and the
+// given pending swap-out queue entries without touching chain state. Use this to prepare a genesis
 // payload for pending swap-out validation tests where InitGenesis must not be called in advance.
-func buildSingleVaultPendingSwapOutGenesisState(shareDenom, underlying, admin string, entry types.PendingSwapOutQueueEntry) *types.GenesisState {
+func buildSingleVaultPendingSwapOutGenesisState(shareDenom, underlying, admin string, entries ...types.PendingSwapOutQueueEntry) *types.GenesisState {
 	return &types.GenesisState{
 		Params: types.DefaultParams(),
 		Vaults: []types.VaultAccount{makeGenesisVaultAccount(shareDenom, underlying, admin)},
 		PendingSwapOutQueue: types.PendingSwapOutQueue{
-			LatestSequenceNumber: 55,
-			Entries:              []types.PendingSwapOutQueueEntry{entry},
+			LatestSequenceNumber: genesisPendingSwapOutLatestSequenceNumber,
+			Entries:              entries,
 		},
 	}
 }

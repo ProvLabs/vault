@@ -855,7 +855,7 @@ func TestPendingSwapOutQueue_Import(t *testing.T) {
 		{
 			name: "multiple elements",
 			genQueue: &vtypes.PendingSwapOutQueue{
-				LatestSequenceNumber: 2,
+				LatestSequenceNumber: 3,
 				Entries: []vtypes.PendingSwapOutQueueEntry{
 					{Time: 1, Id: 0, SwapOut: req1},
 					{Time: 2, Id: 1, SwapOut: req2},
@@ -938,12 +938,44 @@ func TestPendingSwapOutQueue_Import(t *testing.T) {
 		{
 			name: "negative entry time",
 			genQueue: &vtypes.PendingSwapOutQueue{
-				LatestSequenceNumber: 1,
+				LatestSequenceNumber: 8,
 				Entries: []vtypes.PendingSwapOutQueueEntry{
 					{Time: -1, Id: 7, SwapOut: req1},
 				},
 			},
 			errorMsg: "pending swap out queue entry 7 has negative time -1",
+		},
+		{
+			name: "duplicate id across entries with different times",
+			genQueue: &vtypes.PendingSwapOutQueue{
+				LatestSequenceNumber: 8,
+				Entries: []vtypes.PendingSwapOutQueueEntry{
+					{Time: 1, Id: 7, SwapOut: req1},
+					{Time: 2, Id: 7, SwapOut: req2},
+				},
+			},
+			errorMsg: "duplicate pending swap out queue id 7",
+		},
+		{
+			name: "latest sequence number equal to the highest entry id",
+			genQueue: &vtypes.PendingSwapOutQueue{
+				LatestSequenceNumber: 7,
+				Entries: []vtypes.PendingSwapOutQueueEntry{
+					{Time: 1, Id: 3, SwapOut: req1},
+					{Time: 2, Id: 7, SwapOut: req2},
+				},
+			},
+			errorMsg: "pending swap out queue latest sequence number 7 must exceed the highest entry id 7",
+		},
+		{
+			name: "latest sequence number below the highest entry id",
+			genQueue: &vtypes.PendingSwapOutQueue{
+				LatestSequenceNumber: 1,
+				Entries: []vtypes.PendingSwapOutQueueEntry{
+					{Time: 1, Id: 5, SwapOut: req1},
+				},
+			},
+			errorMsg: "pending swap out queue latest sequence number 1 must exceed the highest entry id 5",
 		},
 	}
 
@@ -956,6 +988,7 @@ func TestPendingSwapOutQueue_Import(t *testing.T) {
 			if len(tc.errorMsg) > 0 {
 				require.Errorf(t, err, "test case %q: import should return an error", tc.name)
 				require.Containsf(t, err.Error(), tc.errorMsg, "test case %q: import error message mismatch", tc.name)
+				requirePendingSwapOutQueueEmpty(t, ctx, q, tc.name)
 			} else {
 				require.NoErrorf(t, err, "test case %q: import should not return an error", tc.name)
 
@@ -973,4 +1006,17 @@ func TestPendingSwapOutQueue_Import(t *testing.T) {
 			}
 		})
 	}
+}
+
+// requirePendingSwapOutQueueEmpty asserts a rejected import wrote no entries,
+// so a genesis that fails validation never leaves partial queue state behind.
+func requirePendingSwapOutQueueEmpty(t *testing.T, ctx context.Context, q *queue.PendingSwapOutQueue, testName string) {
+	t.Helper()
+	var imported int
+	err := q.Walk(ctx, func(_ int64, _ uint64, _ sdk.AccAddress, _ vtypes.PendingSwapOut) (bool, error) {
+		imported++
+		return false, nil
+	})
+	require.NoErrorf(t, err, "test case %q: walking the queue after a rejected import should not error", testName)
+	require.Zerof(t, imported, "test case %q: a rejected import must not write any pending swap out entries", testName)
 }

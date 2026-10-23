@@ -33,16 +33,18 @@ func TestGenesisState_Validate(t *testing.T) {
 		Shares:       sdk.NewInt64Coin("share", 100),
 		RedeemDenom:  "under",
 	}
-	pendingSwapOutGenesis := func(time int64, swapOut types.PendingSwapOut) types.GenesisState {
+	pendingSwapOutQueueGenesis := func(latestSequenceNumber uint64, entries ...types.PendingSwapOutQueueEntry) types.GenesisState {
 		return types.GenesisState{
 			Params: types.DefaultParams(),
 			Vaults: []types.VaultAccount{validVault},
 			PendingSwapOutQueue: types.PendingSwapOutQueue{
-				Entries: []types.PendingSwapOutQueueEntry{
-					{Time: time, Id: 7, SwapOut: swapOut},
-				},
+				LatestSequenceNumber: latestSequenceNumber,
+				Entries:              entries,
 			},
 		}
+	}
+	pendingSwapOutGenesis := func(time int64, swapOut types.PendingSwapOut) types.GenesisState {
+		return pendingSwapOutQueueGenesis(8, types.PendingSwapOutQueueEntry{Time: time, Id: 7, SwapOut: swapOut})
 	}
 	swapOutWith := func(mutate func(*types.PendingSwapOut)) types.PendingSwapOut {
 		swapOut := validSwapOut
@@ -289,6 +291,48 @@ func TestGenesisState_Validate(t *testing.T) {
 			name:        "negative time in pending swap out queue",
 			genState:    pendingSwapOutGenesis(-1, validSwapOut),
 			expectedErr: "pending swap out queue entry at index 0 has negative time -1",
+		},
+		{
+			name: "redeem denom does not match the vault underlying asset in pending swap out queue",
+			genState: pendingSwapOutGenesis(1, swapOutWith(func(swapOut *types.PendingSwapOut) {
+				swapOut.RedeemDenom = "other"
+			})),
+			expectedErr: "pending swap out queue entry at index 0 redeem denom \"other\" is not the underlying asset \"under\" of vault " + validAddr,
+		},
+		{
+			name: "duplicate id across pending swap out entries with different times",
+			genState: pendingSwapOutQueueGenesis(8,
+				types.PendingSwapOutQueueEntry{Time: 1, Id: 7, SwapOut: validSwapOut},
+				types.PendingSwapOutQueueEntry{Time: 2, Id: 7, SwapOut: validSwapOut},
+			),
+			expectedErr: "duplicate pending swap out queue id 7 at index 1",
+		},
+		{
+			name: "latest sequence number equal to the highest pending swap out id",
+			genState: pendingSwapOutQueueGenesis(7,
+				types.PendingSwapOutQueueEntry{Time: 1, Id: 3, SwapOut: validSwapOut},
+				types.PendingSwapOutQueueEntry{Time: 2, Id: 7, SwapOut: validSwapOut},
+			),
+			expectedErr: "pending swap out queue latest sequence number 7 must exceed the highest entry id 7",
+		},
+		{
+			name: "latest sequence number below the highest pending swap out id",
+			genState: pendingSwapOutQueueGenesis(2,
+				types.PendingSwapOutQueueEntry{Time: 1, Id: 3, SwapOut: validSwapOut},
+			),
+			expectedErr: "pending swap out queue latest sequence number 2 must exceed the highest entry id 3",
+		},
+		{
+			name: "multiple pending swap out entries with unique ids and a sequence past them",
+			genState: pendingSwapOutQueueGenesis(4,
+				types.PendingSwapOutQueueEntry{Time: 1, Id: 0, SwapOut: validSwapOut},
+				types.PendingSwapOutQueueEntry{Time: 1, Id: 3, SwapOut: validSwapOut},
+				types.PendingSwapOutQueueEntry{Time: 2, Id: 1, SwapOut: validSwapOut},
+			),
+		},
+		{
+			name:     "empty pending swap out queue accepts any latest sequence number",
+			genState: pendingSwapOutQueueGenesis(0),
 		},
 		{
 			name: "invalid tech fee address in params",

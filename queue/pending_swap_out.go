@@ -247,6 +247,9 @@ func (p *PendingSwapOutQueue) Import(ctx context.Context, genQueue *types.Pendin
 	if genQueue == nil {
 		return fmt.Errorf("genesis queue is nil")
 	}
+	if err := validateGenesisEntryIDs(genQueue); err != nil {
+		return err
+	}
 	for _, entry := range genQueue.Entries {
 		if err := entry.SwapOut.Validate(); err != nil {
 			return fmt.Errorf("invalid pending swap out in pending swap out queue: %w", err)
@@ -272,6 +275,29 @@ func (p *PendingSwapOutQueue) Import(ctx context.Context, genQueue *types.Pendin
 	}
 	if err := p.Sequence.Set(ctx, genQueue.LatestSequenceNumber); err != nil {
 		return fmt.Errorf("failed to set latest sequence number for pending swap out queue: %w", err)
+	}
+	return nil
+}
+
+// validateGenesisEntryIDs rejects a genesis queue whose ids collide or whose
+// latest sequence number does not exceed every id, before any entry is written.
+// The unique ByID index would refuse a duplicate mid-import with an opaque
+// conflict, and Enqueue hands out LatestSequenceNumber as the next id, so a
+// too-low sequence would make the next runtime swap-out collide.
+func validateGenesisEntryIDs(genQueue *types.PendingSwapOutQueue) error {
+	seenIDs := make(map[uint64]bool, len(genQueue.Entries))
+	var highestID uint64
+	for _, entry := range genQueue.Entries {
+		if seenIDs[entry.Id] {
+			return fmt.Errorf("duplicate pending swap out queue id %d", entry.Id)
+		}
+		seenIDs[entry.Id] = true
+		if entry.Id > highestID {
+			highestID = entry.Id
+		}
+	}
+	if len(seenIDs) > 0 && genQueue.LatestSequenceNumber <= highestID {
+		return fmt.Errorf("pending swap out queue latest sequence number %d must exceed the highest entry id %d", genQueue.LatestSequenceNumber, highestID)
 	}
 	return nil
 }

@@ -354,6 +354,26 @@ func (k msgServer) UpdateMaxSwapOutValue(goCtx context.Context, msg *types.MsgUp
 	return &types.MsgUpdateMaxSwapOutValueResponse{}, nil
 }
 
+// UpdateMaxTotalValue sets the maximum net total vault value that swap-ins may reach.
+func (k msgServer) UpdateMaxTotalValue(goCtx context.Context, msg *types.MsgUpdateMaxTotalValueRequest) (*types.MsgUpdateMaxTotalValueResponse, error) {
+	ctx := sdk.UnwrapSDKContext(goCtx)
+
+	vaultAddr := sdk.MustAccAddressFromBech32(msg.VaultAddress)
+	vault, err := k.getVault(ctx, vaultAddr)
+	if err != nil {
+		return nil, err
+	}
+	if err := vault.ValidateManagementAuthority(msg.Authority); err != nil {
+		return nil, fmt.Errorf("unauthorized: %w", err)
+	}
+
+	if err := k.SetMaxTotalValue(ctx, vault, msg.MaxTotalValue, msg.Authority); err != nil {
+		return nil, fmt.Errorf("failed to set max total value: %w", err)
+	}
+
+	return &types.MsgUpdateMaxTotalValueResponse{}, nil
+}
+
 // ToggleSwapIn enables or disables swap-in operations for a vault.
 func (k msgServer) ToggleSwapIn(goCtx context.Context, msg *types.MsgToggleSwapInRequest) (*types.MsgToggleSwapInResponse, error) {
 	ctx := sdk.UnwrapSDKContext(goCtx)

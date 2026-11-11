@@ -1553,6 +1553,37 @@ func (s *TestSuite) setupReconcileVault(interestRate string, periodStartSeconds 
 	return vaultAddr, vault
 }
 
+// setupCappedVault creates a swap-in enabled vault whose principal holds principal units of the
+// underlying at a 1:1 share price, with interest accruing at interestRate for accruedSeconds before
+// the current block and the given MaxTotalValue. The vault reserves are funded with principal units
+// so accrued interest can be paid on the next reconcile.
+func (s *TestSuite) setupCappedVault(underlyingDenom, shareDenom string, principal int64, interestRate string, accruedSeconds int64, maxTotalValue string) *types.VaultAccount {
+	blockTime := time.Unix(1_700_000_000, 0)
+	totalShares := sdk.NewCoin(shareDenom, utils.ShareScalar.MulRaw(principal))
+	_, vault := s.setupReconcileVault(interestRate, blockTime.Unix()-accruedSeconds, false, sdk.NewInt64Coin(underlyingDenom, principal), shareDenom, totalShares, blockTime)
+	vault.SwapInEnabled = true
+	vault.MaxTotalValue = maxTotalValue
+	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+	return vault
+}
+
+// setupCappedHeldAssetVault creates a swap-in enabled vault whose principal holds principal units of
+// a NAV-priced asset at par and no underlying, so negative interest has nothing to reclaim. Interest
+// accrues at interestRate for accruedSeconds before the current block, and the vault carries the given MaxTotalValue.
+func (s *TestSuite) setupCappedHeldAssetVault(underlyingDenom, shareDenom string, principal int64, interestRate string, accruedSeconds int64, maxTotalValue string) *types.VaultAccount {
+	blockTime := time.Unix(1_700_000_000, 0)
+	s.SetCtxBlockTime(blockTime)
+	vault := s.setupHeldNAVVault(underlyingDenom, shareDenom, "held"+shareDenom, sdk.NewInt64Coin(underlyingDenom, principal), principal, principal)
+	vault.CurrentInterestRate = interestRate
+	vault.DesiredInterestRate = interestRate
+	vault.PeriodStart = blockTime.Unix() - accruedSeconds
+	vault.TotalShares = sdk.NewCoin(shareDenom, utils.ShareScalar.MulRaw(principal))
+	vault.SwapInEnabled = true
+	vault.MaxTotalValue = maxTotalValue
+	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+	return vault
+}
+
 // setupBridgeVault creates and activates the underlying marker, creates a vault for
 // the given share/underlying denoms, enables bridging to bridgeAddr, records the
 // share supply-of-record via TotalShares, and persists the vault. It returns the

@@ -82,6 +82,7 @@ var AllRequestMsgs = []sdk.Msg{
 	(*MsgUpdateMinSwapOutValueRequest)(nil),
 	(*MsgUpdateMaxSwapInValueRequest)(nil),
 	(*MsgUpdateMaxSwapOutValueRequest)(nil),
+	(*MsgUpdateMaxTotalValueRequest)(nil),
 	(*MsgUpdateVaultNAVRequest)(nil),
 	(*MsgRepriceVaultRequest)(nil),
 	(*MsgRemoveVaultNAVRequest)(nil),
@@ -575,6 +576,20 @@ func (m MsgUpdateMaxSwapOutValueRequest) ValidateBasic() error {
 	}
 	if err := ValidateSwapLimits("", m.MaxSwapOutValue); err != nil {
 		return fmt.Errorf("invalid swap-out limits: %w", err)
+	}
+	return nil
+}
+
+// ValidateBasic performs stateless validation on MsgUpdateMaxTotalValueRequest.
+func (m MsgUpdateMaxTotalValueRequest) ValidateBasic() error {
+	if _, err := sdk.AccAddressFromBech32(m.Authority); err != nil {
+		return fmt.Errorf("invalid authority address: %q: %w", m.Authority, err)
+	}
+	if _, err := sdk.AccAddressFromBech32(m.VaultAddress); err != nil {
+		return fmt.Errorf("invalid vault address: %q: %w", m.VaultAddress, err)
+	}
+	if err := ValidateSwapLimits("", m.MaxTotalValue); err != nil {
+		return fmt.Errorf("invalid max total value: %w", err)
 	}
 	return nil
 }

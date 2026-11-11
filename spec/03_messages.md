@@ -23,6 +23,7 @@ All messages are protobuf-defined (`vault.v1`) and handled by the module’s `Ms
 - [UpdateMinSwapOutValue](#updateminswapoutvalue)
 - [UpdateMaxSwapInValue](#updatemaxswapinvalue)
 - [UpdateMaxSwapOutValue](#updatemaxswapoutvalue)
+- [UpdateMaxTotalValue](#updatemaxtotalvalue)
 - [ToggleSwapIn](#toggleswapin)
 - [ToggleSwapOut](#toggleswapout)
 - [DepositInterestFunds](#depositinterestfunds)
@@ -62,6 +63,7 @@ All messages are protobuf-defined (`vault.v1`) and handled by the module’s `Ms
 | `UpdateMinSwapOutValue`  | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the minimum allowed value for a swap-out operation.                                                   |
 | `UpdateMaxSwapInValue`   | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the maximum allowed value for a swap-in operation.                                                    |
 | `UpdateMaxSwapOutValue`  | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the maximum allowed value for a swap-out operation.                                                   |
+| `UpdateMaxTotalValue`    | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the cap on net total vault value that swap-ins may reach.                                             |
 | `ToggleSwapIn`           | Admin only                        |                   ✅ |                 ✅ | Allows enabling or disabling swap-in operations.                                                              |
 | `ToggleSwapOut`          | Admin only                        |                   ✅ |                 ✅ | Allows enabling or disabling swap-out operations.                                                             |
 | `DepositInterestFunds`   | Admin or Asset Manager            |                   ✅ |                 ✅ | Underlying denom only; rejects a depositor on the underlying deny list; reconciles after deposit.                                                              |
@@ -122,6 +124,8 @@ Admin-only. Sets Bank module metadata for a vault’s share denom, defining how 
 Deposits the vault's underlying asset into a vault in exchange for newly minted shares. The underlying asset is the only accepted deposit denom. A depositor on the underlying marker's deny list is rejected, since the deposit itself moves funds with a marker bypass.
 
 A deposit is also rejected when the vault's net TVV is zero while shares are outstanding — either the AUM fee sweep drained the principal or an uncollectable `OutstandingAumFee` consumed the gross value. Share pricing has no meaningful basis in that state, and minting against it would overstate shares by roughly the vault's whole unit price. `EstimateSwapIn` rejects the same state with `FailedPrecondition`, so the query and the transaction agree. Recovery is `DepositPrincipalFunds`, which restores value without minting shares.
+
+When `max_total_value` is set, a deposit is rejected in full if the reconciled net TVV plus the deposit would exceed it. There are no partial fills. Pending swap-outs still count toward TVV until they pay out. `EstimateSwapIn` does not apply the cap and still prices the deposit.
 
 * **Request:** `MsgSwapInRequest { owner, vault_address, assets }`
 * **Response:** `MsgSwapInResponse {}`
@@ -219,6 +223,17 @@ An empty string "" clears the limit. Values must be **positive (> 0)** and are i
 
 * **Request:** `MsgUpdateMaxSwapOutValueRequest { authority, vault_address, max_swap_out_value }`
 * **Response:** `MsgUpdateMaxSwapOutValueResponse {}`
+
+---
+
+## UpdateMaxTotalValue
+
+Admin or Asset Manager. Updates the cap on net total vault value that swap-ins may reach.
+An empty string "" clears the cap. Values must be **positive (> 0)** and are in **underlying_asset** units.
+The cap may be set below the current TVV; swap-ins are then rejected until TVV falls back under it.
+
+* **Request:** `MsgUpdateMaxTotalValueRequest { authority, vault_address, max_total_value }`
+* **Response:** `MsgUpdateMaxTotalValueResponse {}`
 
 ---
 

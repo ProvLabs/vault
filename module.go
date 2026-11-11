@@ -385,6 +385,19 @@ func (AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					},
 				},
 				{
+					RpcMethod: "UpdateMaxTotalValue",
+					Use:       "update-max-total-value [authority] [vault_address] [max_total_value]",
+					Alias:     []string{"umaxtv"},
+					Short:     "Update the maximum total vault value that swap-ins may reach",
+					Long:      "Set a cap on net total vault value. Swap-ins that would push the vault past it are rejected. Pass an empty string to clear. Value is in underlying_asset units.",
+					Example:   fmt.Sprintf("%s update-max-total-value %s %s 1000000", txStart, exampleAuthorityAddr, exampleVaultAddr),
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{
+						{ProtoField: fieldAuthority},
+						{ProtoField: fieldVaultAddress},
+						{ProtoField: "max_total_value"},
+					},
+				},
+				{
 					RpcMethod: "ToggleSwapIn",
 					Use:       "toggle-swap-in [admin] [vault_address] [enabled]",
 					Alias:     []string{"tsi"},

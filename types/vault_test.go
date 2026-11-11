@@ -779,6 +779,50 @@ func TestVaultAccount_Validate(t *testing.T) {
 			expectedErr: "failed to validate swap-out limits: min value 1000 cannot be greater than max value 500",
 		},
 		{
+			name: "zero max total value",
+			vaultAccount: types.VaultAccount{
+				BaseAccount:         baseAcc,
+				Admin:               validAdmin,
+				TotalShares:         sdk.NewInt64Coin(validDenom, 0),
+				UnderlyingAsset:     "uusd",
+				PaymentDenom:        "uusd",
+				CurrentInterestRate: "0.0",
+				DesiredInterestRate: "0.0",
+				OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
+				MaxTotalValue:       "0",
+			},
+			expectedErr: "failed to validate max total value: max value cannot be zero",
+		},
+		{
+			name: "non-decimal max total value",
+			vaultAccount: types.VaultAccount{
+				BaseAccount:         baseAcc,
+				Admin:               validAdmin,
+				TotalShares:         sdk.NewInt64Coin(validDenom, 0),
+				UnderlyingAsset:     "uusd",
+				PaymentDenom:        "uusd",
+				CurrentInterestRate: "0.0",
+				DesiredInterestRate: "0.0",
+				OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
+				MaxTotalValue:       "0x10",
+			},
+			expectedErr: "failed to validate max total value: invalid max value: must be a valid integer",
+		},
+		{
+			name: "valid max total value",
+			vaultAccount: types.VaultAccount{
+				BaseAccount:         baseAcc,
+				Admin:               validAdmin,
+				TotalShares:         sdk.NewInt64Coin(validDenom, 0),
+				UnderlyingAsset:     "uusd",
+				PaymentDenom:        "uusd",
+				CurrentInterestRate: "0.0",
+				DesiredInterestRate: "0.0",
+				OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
+				MaxTotalValue:       "1000000",
+			},
+		},
+		{
 			name: "invalid nav authority address",
 			vaultAccount: types.VaultAccount{
 				BaseAccount:         baseAcc,
@@ -1865,6 +1909,85 @@ func TestValidateWithdrawalDelay(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestVaultAccount_ExceedsMaxTotalValue(t *testing.T) {
+	tests := []struct {
+		name            string
+		maxTotalValue   string
+		tvv             math.Int
+		deposit         math.Int
+		expectedExceeds bool
+		expectedErr     string
+	}{
+		{
+			name:            "no cap set never exceeds",
+			maxTotalValue:   "",
+			tvv:             math.NewInt(1_000_000_000),
+			deposit:         math.NewInt(1_000_000_000),
+			expectedExceeds: false,
+		},
+		{
+			name:            "deposit under the cap does not exceed",
+			maxTotalValue:   "1000",
+			tvv:             math.NewInt(800),
+			deposit:         math.NewInt(100),
+			expectedExceeds: false,
+		},
+		{
+			name:            "deposit landing exactly on the cap does not exceed",
+			maxTotalValue:   "1000",
+			tvv:             math.NewInt(900),
+			deposit:         math.NewInt(100),
+			expectedExceeds: false,
+		},
+		{
+			name:            "deposit one unit past the cap exceeds",
+			maxTotalValue:   "1000",
+			tvv:             math.NewInt(901),
+			deposit:         math.NewInt(100),
+			expectedExceeds: true,
+		},
+		{
+			name:            "vault already past the cap exceeds on any deposit",
+			maxTotalValue:   "1000",
+			tvv:             math.NewInt(1_500),
+			deposit:         math.NewInt(1),
+			expectedExceeds: true,
+		},
+		{
+			name:            "sum past the 256-bit integer limit exceeds instead of panicking",
+			maxTotalValue:   "1000",
+			tvv:             maxSDKInt(),
+			deposit:         math.NewInt(1),
+			expectedExceeds: true,
+		},
+		{
+			name:          "unparseable cap is reported as an error",
+			maxTotalValue: "abc",
+			tvv:           math.NewInt(0),
+			deposit:       math.NewInt(1),
+			expectedErr:   "failed to parse max total value",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			vault := types.VaultAccount{MaxTotalValue: tc.maxTotalValue}
+			exceeds, err := vault.ExceedsMaxTotalValue(tc.tvv, tc.deposit)
+			if tc.expectedErr != "" {
+				require.ErrorContains(t, err, tc.expectedErr, "cap %q should fail to parse", tc.maxTotalValue)
+				return
+			}
+			require.NoError(t, err, "cap %q should parse", tc.maxTotalValue)
+			assert.Equal(t, tc.expectedExceeds, exceeds, "tvv %s plus deposit %s against cap %q", tc.tvv, tc.deposit, tc.maxTotalValue)
+		})
+	}
+}
+
+// maxSDKInt returns 2^256-1, the largest value sdkmath.Int can hold.
+func maxSDKInt() math.Int {
+	return math.NewIntFromBigInt(new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1)))
 }
 
 func TestVaultAccount_SwapOutPayoutTime(t *testing.T) {

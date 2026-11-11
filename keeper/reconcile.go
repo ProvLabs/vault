@@ -306,11 +306,7 @@ func (k Keeper) PerformVaultInterestTransfer(ctx sdk.Context, vault *types.Vault
 			return fmt.Errorf("failed to record paid interest value: %w", err)
 		}
 	} else if interestEarned.IsNegative() {
-		principalUnderlying := k.BankKeeper.GetBalance(ctx, principalAddress, denom)
-		owed := interestEarned.Abs()
-		if principalUnderlying.Amount.LT(owed) {
-			owed = principalUnderlying.Amount
-		}
+		owed := k.reclaimableInterest(ctx, *vault, interestEarned).Abs()
 		if owed.IsZero() {
 			actualInterest = sdkmath.ZeroInt()
 		} else {
@@ -616,6 +612,19 @@ func (k Keeper) CalculateAccruedInterest(ctx sdk.Context, vault types.VaultAccou
 	return accrued, nil
 }
 
+// reclaimableInterest caps negative interest at the principal's underlying balance, the most
+// PerformVaultInterestTransfer can reclaim without liquidating held assets. Positive interest is returned unchanged.
+func (k Keeper) reclaimableInterest(ctx sdk.Context, vault types.VaultAccount, interestEarned sdkmath.Int) sdkmath.Int {
+	if !interestEarned.IsNegative() {
+		return interestEarned
+	}
+	principalUnderlying := k.BankKeeper.GetBalance(ctx, vault.PrincipalMarkerAddress(), vault.UnderlyingAsset)
+	if principalUnderlying.Amount.LT(interestEarned.Abs()) {
+		return principalUnderlying.Amount.Neg()
+	}
+	return interestEarned
+}
+
 // CalculateAccruedAUMFee calculates the AUM fees that would have accrued for the vault
 // from its FeePeriodStart to the current block time, based on the provided total assets.
 // It returns the fee amount in the underlying asset and does not mutate state.
@@ -634,7 +643,8 @@ func (k Keeper) CalculateAccruedAUMFee(ctx sdk.Context, vault types.VaultAccount
 //
 // VALUATION LOGIC (Net TVV): This method subtracts the **OutstandingAumFee** from the gross total
 // to ensure share pricing (NAV) reflects the actual equity owned by shareholders, excluding
-// vault liabilities.
+// vault liabilities. Negative interest is capped at what reconciliation can reclaim, so principal
+// must be the vault's live gross TVV for the cap to match the principal marker balance it reads.
 //
 // If no rate is set or accrual has not started, it returns the provided principal unchanged.
 func (k Keeper) CalculateVaultTotalAssets(ctx sdk.Context, vault *types.VaultAccount, principal sdk.Coin) (sdkmath.Int, error) {
@@ -642,7 +652,7 @@ func (k Keeper) CalculateVaultTotalAssets(ctx sdk.Context, vault *types.VaultAcc
 	if err != nil {
 		return sdkmath.Int{}, fmt.Errorf("error calculating interest: %w", err)
 	}
-	estimated := principal.Amount.Add(interestEarned)
+	estimated := principal.Amount.Add(k.reclaimableInterest(ctx, *vault, interestEarned))
 
 	feeAccrued, err := k.CalculateAccruedAUMFee(ctx, *vault, estimated)
 	if err != nil {

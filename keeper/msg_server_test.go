@@ -1564,6 +1564,215 @@ func (s *TestSuite) TestMsgServer_UpdateMaxSwapInValue_Failures() {
 	}
 }
 
+func (s *TestSuite) TestMsgServer_UpdateMaxTotalValue() {
+	type postCheckArgs struct {
+		VaultAddress sdk.AccAddress
+		NewValue     string
+	}
+
+	testDef := msgServerTestDef[types.MsgUpdateMaxTotalValueRequest, types.MsgUpdateMaxTotalValueResponse, postCheckArgs]{
+		endpointName: "UpdateMaxTotalValue",
+		endpoint:     keeper.NewMsgServer(s.simApp.VaultKeeper).UpdateMaxTotalValue,
+		postCheck: func(msg *types.MsgUpdateMaxTotalValueRequest, args postCheckArgs) {
+			vault, err := s.k.GetVault(s.ctx, args.VaultAddress)
+			s.Require().NoError(err, "failed to fetch vault after UpdateMaxTotalValue")
+			s.Require().Equal(args.NewValue, vault.MaxTotalValue, "vault MaxTotalValue mismatch: expected %s got %s", args.NewValue, vault.MaxTotalValue)
+		},
+	}
+
+	underlying := "under"
+	share := "vaultshares"
+	admin := s.adminAddr
+	assetManager := s.CreateAndFundAccount(sdk.NewInt64Coin("stake", 1))
+	vaultAddr := types.GetVaultAddress(share)
+
+	setupWithCap := func(initialCap string) func() {
+		return func() {
+			s.CreateAndActivateVault(admin, share, underlying)
+			vault, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "unexpected error fetching vault for setup at address %s", vaultAddr.String())
+			vault.AssetManager = assetManager.String()
+			vault.MaxTotalValue = initialCap
+			s.k.AuthKeeper.SetAccount(s.ctx, vault)
+		}
+	}
+
+	tests := []msgServerTestCase[types.MsgUpdateMaxTotalValueRequest, postCheckArgs]{
+		{
+			name:  "admin sets a cap",
+			setup: setupWithCap(""),
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  vaultAddr.String(),
+				MaxTotalValue: "5000000",
+			},
+			postCheckArgs: postCheckArgs{VaultAddress: vaultAddr, NewValue: "5000000"},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMaxTotalValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("max_total_value", "5000000"),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
+			name:  "asset manager sets a cap",
+			setup: setupWithCap(""),
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     assetManager.String(),
+				VaultAddress:  vaultAddr.String(),
+				MaxTotalValue: "6000000",
+			},
+			postCheckArgs: postCheckArgs{VaultAddress: vaultAddr, NewValue: "6000000"},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMaxTotalValueUpdated",
+					sdk.NewAttribute("authority", assetManager.String()),
+					sdk.NewAttribute("max_total_value", "6000000"),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
+			name:  "admin clears an existing cap",
+			setup: setupWithCap("5000000"),
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  vaultAddr.String(),
+				MaxTotalValue: "",
+			},
+			postCheckArgs: postCheckArgs{VaultAddress: vaultAddr, NewValue: ""},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMaxTotalValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("max_total_value", ""),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
+			name:  "leading zeros are stored in canonical form",
+			setup: setupWithCap(""),
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  vaultAddr.String(),
+				MaxTotalValue: "000100",
+			},
+			postCheckArgs: postCheckArgs{VaultAddress: vaultAddr, NewValue: "100"},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMaxTotalValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("max_total_value", "100"),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
+			name:  "an equivalent non-canonical cap is not a change and emits no event",
+			setup: setupWithCap("100"),
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  vaultAddr.String(),
+				MaxTotalValue: "0100",
+			},
+			postCheckArgs:  postCheckArgs{VaultAddress: vaultAddr, NewValue: "100"},
+			expectedEvents: sdk.Events{},
+		},
+		{
+			name:  "setting the current cap again emits no event",
+			setup: setupWithCap("5000000"),
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  vaultAddr.String(),
+				MaxTotalValue: "5000000",
+			},
+			postCheckArgs:  postCheckArgs{VaultAddress: vaultAddr, NewValue: "5000000"},
+			expectedEvents: sdk.Events{},
+		},
+	}
+
+	testDef.expectedResponse = &types.MsgUpdateMaxTotalValueResponse{}
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			runMsgServerTestCase(s, testDef, tc)
+		})
+	}
+}
+
+func (s *TestSuite) TestMsgServer_UpdateMaxTotalValue_Failures() {
+	testDef := msgServerTestDef[types.MsgUpdateMaxTotalValueRequest, types.MsgUpdateMaxTotalValueResponse, any]{
+		endpointName: "UpdateMaxTotalValue",
+		endpoint:     keeper.NewMsgServer(s.simApp.VaultKeeper).UpdateMaxTotalValue,
+		postCheck:    nil,
+	}
+
+	underlying := "under"
+	share := "vaultshares"
+	admin := s.adminAddr
+	other := s.CreateAndFundAccount(sdk.NewInt64Coin("stake", 1))
+
+	setup := func() {
+		_ = s.CreateAndActivateVault(admin, share, underlying)
+	}
+
+	tests := []msgServerTestCase[types.MsgUpdateMaxTotalValueRequest, any]{
+		{
+			name: "vault not found",
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  types.GetVaultAddress("missing").String(),
+				MaxTotalValue: "100",
+			},
+			expectedErrSubstrs: []string{"vault not found"},
+		},
+		{
+			name:  "unauthorized",
+			setup: setup,
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     other.String(),
+				VaultAddress:  types.GetVaultAddress(share).String(),
+				MaxTotalValue: "100",
+			},
+			expectedErrSubstrs: []string{"unauthorized"},
+		},
+		{
+			name:  "invalid value",
+			setup: setup,
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  types.GetVaultAddress(share).String(),
+				MaxTotalValue: "invalid",
+			},
+			expectedErrSubstrs: []string{"failed to set MaxTotalValue", "invalid max value"},
+		},
+		{
+			name:  "negative value",
+			setup: setup,
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  types.GetVaultAddress(share).String(),
+				MaxTotalValue: "-1",
+			},
+			expectedErrSubstrs: []string{"failed to set MaxTotalValue", "must be non-negative"},
+		},
+		{
+			name:  "zero value",
+			setup: setup,
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  types.GetVaultAddress(share).String(),
+				MaxTotalValue: "0",
+			},
+			expectedErrSubstrs: []string{"failed to set MaxTotalValue", "cannot be zero"},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			runMsgServerTestCase(s, testDef, tc)
+		})
+	}
+}
+
 func (s *TestSuite) TestMsgServer_UpdateMaxSwapOutValue() {
 	type postCheckArgs struct {
 		VaultAddress sdk.AccAddress

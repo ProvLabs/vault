@@ -33,6 +33,7 @@ This document describes all events emitted by the `x/vault` module and how to us
   - [EventToggleSwapIn](#eventtoggleswapin)
   - [EventToggleSwapOut](#eventtoggleswapout)
   - [EventWithdrawalDelayUpdated](#eventwithdrawaldelayupdated)
+  - [EventMaxTotalValueUpdated](#eventmaxtotalvalueupdated)
 - [Bridge](#bridge)
   - [EventBridgeAddressSet](#eventbridgeaddressset)
   - [EventBridgeToggled](#eventbridgetoggled)
@@ -367,6 +368,18 @@ Emitted when the vault's withdrawal delay is updated.
 * `vault_address` — vault
 * `authority` — actor (admin or asset manager)
 * `withdrawal_delay_seconds` — new delay value in seconds
+
+---
+
+### EventMaxTotalValueUpdated
+
+Emitted when the vault's total value cap is updated.
+
+**Fields**
+
+* `vault_address`: vault
+* `authority`: actor (admin or asset manager)
+* `max_total_value`: integer string in underlying units (`""` when cleared)
 
 ---
 

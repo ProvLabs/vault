@@ -238,7 +238,7 @@ func (k *Keeper) createVaultMarker(ctx sdk.Context, markerManager sdk.AccAddress
 // It performs the following steps:
 //  1. Retrieves the vault configuration for the given vault address.
 //  2. Verifies that swap-in is enabled for the vault.
-//  3. Reconciles the vault (interest and AUM fees) if due.
+//  3. Reconciles the vault (interest and AUM fees) if due, then rejects deposits that would push net TVV past MaxTotalValue.
 //  4. Resolves the vault share marker address.
 //  5. Validates that the provided underlying asset matches the vault’s configured underlying denom.
 //  6. Rejects the deposit when the depositor is on the underlying marker’s deny list.
@@ -289,6 +289,10 @@ func (k *Keeper) SwapIn(ctx sdk.Context, vaultAddr, recipient sdk.AccAddress, as
 		return nil, fmt.Errorf("failed to reconcile vault: %w", err)
 	}
 
+	if err = k.checkMaxTotalValue(ctx, *vault, asset); err != nil {
+		return nil, fmt.Errorf("failed to swap in: %w", err)
+	}
+
 	principalAddress := vault.PrincipalMarkerAddress()
 
 	shares, err := k.ConvertDepositToShares(ctx, *vault, asset)
@@ -330,6 +334,26 @@ func (k *Keeper) SwapIn(ctx sdk.Context, vaultAddr, recipient sdk.AccAddress, as
 
 	k.emitEvent(ctx, types.NewEventSwapIn(vaultAddr.String(), recipient.String(), asset, shares))
 	return &shares, nil
+}
+
+// checkMaxTotalValue rejects a deposit that would push the vault's net TVV past its MaxTotalValue.
+// It compares against net TVV because that is the value the deposit is priced against.
+func (k *Keeper) checkMaxTotalValue(ctx sdk.Context, vault types.VaultAccount, deposit sdk.Coin) error {
+	if vault.MaxTotalValue == "" {
+		return nil
+	}
+	tvv, err := k.GetNetTVV(ctx, vault)
+	if err != nil {
+		return fmt.Errorf("failed to get net TVV: %w", err)
+	}
+	exceeds, err := vault.ExceedsMaxTotalValue(tvv, deposit.Amount)
+	if err != nil {
+		return fmt.Errorf("failed to check max total value: %w", err)
+	}
+	if exceeds {
+		return fmt.Errorf("deposit %s would raise total vault value %s past max total value %s for vault %s", deposit, tvv, vault.MaxTotalValue, vault.Address)
+	}
+	return nil
 }
 
 // checkDepositDenyList rejects a depositor that is on the deny list of the deposited denom's marker.
@@ -772,6 +796,30 @@ func (k *Keeper) SetMaxSwapOutValue(ctx sdk.Context, vault *types.VaultAccount, 
 		return fmt.Errorf("failed to set vault account: %w", err)
 	}
 	k.emitEvent(ctx, types.NewEventMaxSwapOutValueUpdated(vault.Address, authority, maxSwapOut))
+	return nil
+}
+
+// SetMaxTotalValue updates the net total vault value cap that swap-ins may reach.
+// The cap is stored in canonical form so equivalent inputs such as "0100" and "100" are not reported as changes.
+func (k *Keeper) SetMaxTotalValue(ctx sdk.Context, vault *types.VaultAccount, maxTotalValue string, authority string) error {
+	if err := types.ValidateSwapLimits("", maxTotalValue); err != nil {
+		return fmt.Errorf("failed to set MaxTotalValue: %w", err)
+	}
+	if maxTotalValue != "" {
+		canonical, err := types.ParseIntString("max total value", maxTotalValue)
+		if err != nil {
+			return fmt.Errorf("failed to set MaxTotalValue: %w", err)
+		}
+		maxTotalValue = canonical.String()
+	}
+	if vault.MaxTotalValue == maxTotalValue {
+		return nil
+	}
+	vault.MaxTotalValue = maxTotalValue
+	if err := k.SetVaultAccount(ctx, vault); err != nil {
+		return fmt.Errorf("failed to set vault account: %w", err)
+	}
+	k.emitEvent(ctx, types.NewEventMaxTotalValueUpdated(vault.Address, authority, maxTotalValue))
 	return nil
 }
 

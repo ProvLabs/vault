@@ -618,7 +618,7 @@ func (s *TestSuite) TestKeeper_CalculateVaultTotalAssets() {
 	testBlockTime := time.Now()
 	pastTime := testBlockTime.Add(-60 * 24 * time.Hour)
 
-	setup := func(interestRate string, periodStartSeconds int64) *types.VaultAccount {
+	setup := func(interestRate string, periodStartSeconds int64, fundPrincipal bool) *types.VaultAccount {
 		s.requireAddFinalizeAndActivateMarker(underlying, s.adminAddr)
 		_, err := s.k.CreateVault(s.ctx, &types.MsgCreateVaultRequest{
 			Admin:           s.adminAddr.String(),
@@ -633,17 +633,21 @@ func (s *TestSuite) TestKeeper_CalculateVaultTotalAssets() {
 		vault.PeriodStart = periodStartSeconds
 		vault.FeePeriodStart = testBlockTime.Unix()
 		s.k.AuthKeeper.SetAccount(s.ctx, vault)
+		if fundPrincipal {
+			s.fundPrincipal(vault, underlying)
+		}
 
 		s.ctx = s.ctx.WithBlockTime(testBlockTime)
 		return vault
 	}
 
 	tests := []struct {
-		name             string
-		rate             string
-		startTime        int64
-		expectedIncrease sdkmath.Int
-		expectErr        bool
+		name              string
+		rate              string
+		startTime         int64
+		unfundedPrincipal bool
+		expectedIncrease  sdkmath.Int
+		expectErr         bool
 	}{
 		{
 			name:             "no interest rate set",
@@ -676,6 +680,13 @@ func (s *TestSuite) TestKeeper_CalculateVaultTotalAssets() {
 			expectedIncrease: sdkmath.NewInt(959_737_096),
 		},
 		{
+			name:              "negative interest is capped at the underlying the principal holds",
+			rate:              "-0.25",
+			startTime:         pastTime.Unix(),
+			unfundedPrincipal: true,
+			expectedIncrease:  sdkmath.NewInt(1_000_000_000),
+		},
+		{
 			name:             "period in future returns original amount",
 			rate:             "0.25",
 			startTime:        testBlockTime.Add(100 * time.Second).Unix(),
@@ -686,7 +697,7 @@ func (s *TestSuite) TestKeeper_CalculateVaultTotalAssets() {
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
 			s.SetupTest()
-			vault := setup(tc.rate, tc.startTime)
+			vault := setup(tc.rate, tc.startTime, !tc.unfundedPrincipal)
 			est, err := s.k.CalculateVaultTotalAssets(s.ctx, vault, underlying)
 
 			if tc.expectErr {

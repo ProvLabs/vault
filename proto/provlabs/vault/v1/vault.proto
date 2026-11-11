@@ -166,6 +166,13 @@ message VaultAccount {
   // carried between collections so truncation never discards protocol revenue. It is
   // never negative, always below one whole unit, and an empty string is the legacy zero.
   string fee_remainder = 33 [(cosmos_proto.scalar) = "cosmos.DecString"];
+
+  // max_total_value is a string representing the maximum net total vault value that swap-ins may reach.
+  // - The value is measured in the underlying_asset.
+  // - Values must be positive (> 0).
+  // - An empty string "" indicates no cap.
+  // - Only swap-ins are gated; interest, NAV repricing, principal deposits, and bridge mints may exceed it.
+  string max_total_value = 34 [(cosmos_proto.scalar) = "cosmos.IntString"];
 }
 
 // VaultNAV is a single internal net asset value entry recording the price of one

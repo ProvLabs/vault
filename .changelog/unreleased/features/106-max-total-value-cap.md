@@ -1,0 +1,1 @@
+* Added a per-vault `max_total_value` cap, set with `MsgUpdateMaxTotalValue`, that rejects any swap-in that would push net total vault value past it; `EstimateSwapIn` returns the same rejection, and value estimates now cap negative interest at what reconciliation can reclaim [#106](https://github.com/ProvLabs/vault-internal/issues/106).

@@ -294,6 +294,101 @@ func (s *TestSuite) TestSwapIn_ZeroShareDeposit() {
 	}
 }
 
+func (s *TestSuite) TestSwapIn_MaxTotalValue() {
+	const principal = 1_000
+	const deposit = 100
+	const oneYearSeconds = 365 * 24 * 60 * 60
+
+	tests := []struct {
+		name                string
+		maxTotalValue       string
+		interestRate        string
+		accruedSeconds      int64
+		principalHeldAsNAV  bool
+		expectedErrContains string
+	}{
+		{
+			name:          "no cap set, should accept the deposit",
+			maxTotalValue: "",
+			interestRate:  types.ZeroInterestRate,
+		},
+		{
+			name:          "deposit lands under the cap, should accept the deposit",
+			maxTotalValue: "1200",
+			interestRate:  types.ZeroInterestRate,
+		},
+		{
+			name:          "deposit lands exactly on the cap, should accept the deposit",
+			maxTotalValue: "1100",
+			interestRate:  types.ZeroInterestRate,
+		},
+		{
+			name:                "deposit lands one unit past the cap, should reject the whole deposit",
+			maxTotalValue:       "1099",
+			interestRate:        types.ZeroInterestRate,
+			expectedErrContains: "past max total value 1099",
+		},
+		{
+			name:                "cap set below the current vault value, should reject any deposit",
+			maxTotalValue:       "500",
+			interestRate:        types.ZeroInterestRate,
+			expectedErrContains: "past max total value 500",
+		},
+		{
+			name:                "accrued interest pushes the vault past room the deposit would have fit, should reject the deposit",
+			maxTotalValue:       "1100",
+			interestRate:        "0.1",
+			accruedSeconds:      oneYearSeconds,
+			expectedErrContains: "past max total value 1100",
+		},
+		{
+			name:                "negative interest the principal cannot pay leaves value at the cap, should still estimate but reject the deposit",
+			maxTotalValue:       "1050",
+			interestRate:        "-0.1",
+			accruedSeconds:      oneYearSeconds,
+			principalHeldAsNAV:  true,
+			expectedErrContains: "past max total value 1050",
+		},
+	}
+
+	for i, tc := range tests {
+		s.Run(tc.name, func() {
+			underlyingDenom := fmt.Sprintf("capped%d", i)
+			shareDenom := fmt.Sprintf("cappedshare%d", i)
+			setupVault := s.setupCappedVault
+			if tc.principalHeldAsNAV {
+				setupVault = s.setupCappedHeldAssetVault
+			}
+			vault := setupVault(underlyingDenom, shareDenom, principal, tc.interestRate, tc.accruedSeconds, tc.maxTotalValue)
+			depositor := s.CreateAndFundAccount(sdk.NewInt64Coin(underlyingDenom, deposit))
+			depositCoin := sdk.NewInt64Coin(underlyingDenom, deposit)
+
+			estimate, estimateErr := keeper.NewQueryServer(s.simApp.VaultKeeper).EstimateSwapIn(s.ctx, &types.QueryEstimateSwapInRequest{
+				VaultAddress: vault.GetAddress().String(),
+				Assets:       depositCoin,
+			})
+			mintedShares, err := s.k.SwapIn(s.ctx, vault.GetAddress(), depositor, depositCoin)
+
+			s.Require().NoError(estimateErr, "EstimateSwapIn should price deposit %s regardless of cap %q", depositCoin, tc.maxTotalValue)
+			s.Require().True(estimate.Assets.Amount.IsPositive(), "EstimateSwapIn should return a positive share estimate for deposit %s against cap %q", depositCoin, tc.maxTotalValue)
+
+			if tc.expectedErrContains != "" {
+				s.Require().ErrorContains(err, tc.expectedErrContains, "SwapIn of %s should be rejected by cap %q", depositCoin, tc.maxTotalValue)
+				s.assertBalance(depositor, underlyingDenom, math.NewInt(deposit))
+				s.assertBalance(depositor, shareDenom, math.ZeroInt())
+				return
+			}
+
+			s.Require().NoError(err, "SwapIn of %s should be accepted under cap %q", depositCoin, tc.maxTotalValue)
+			expectedShares := utils.ShareScalar.MulRaw(deposit)
+			s.Require().Equal(expectedShares.String(), estimate.Assets.Amount.String(), "EstimateSwapIn should price deposit %s 1:1 like SwapIn for vault %s", depositCoin, vault.GetAddress())
+			s.Require().Equal(expectedShares.String(), mintedShares.Amount.String(), "minted shares should price the deposit 1:1 for vault %s", vault.GetAddress())
+			s.assertBalance(depositor, underlyingDenom, math.ZeroInt())
+			s.assertBalance(vault.PrincipalMarkerAddress(), underlyingDenom, math.NewInt(principal+deposit))
+		})
+	}
+}
+
 func (s *TestSuite) TestSwapIn_ZeroNetTVVWithSharesOutstanding() {
 	tests := []struct {
 		name            string

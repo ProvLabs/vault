@@ -413,6 +413,20 @@ func getRandomMaxSwapValue(r *rand.Rand, k keeper.Keeper, ctx sdk.Context, vault
 	return randomVal.String(), nil
 }
 
+// getRandomMaxTotalValue returns either an empty cap or one above the vault's current net TVV,
+// so the simulation exercises both capped and uncapped swap-ins without freezing deposits.
+func getRandomMaxTotalValue(r *rand.Rand, k keeper.Keeper, ctx sdk.Context, vault types.VaultAccount) (string, error) {
+	if r.Intn(3) == 0 {
+		return "", nil
+	}
+	tvv, err := k.GetNetTVV(ctx, vault)
+	if err != nil {
+		return "", err
+	}
+	headroom := simtypes.RandomAmount(r, math.NewInt(2_000_000)).Add(math.OneInt())
+	return tvv.Add(headroom).String(), nil
+}
+
 // getRandomAccountWithDenom finds a random account from a list that has a positive balance of a given denomination.
 func getRandomAccountWithDenom(r *rand.Rand, k keeper.Keeper, ctx sdk.Context, accs []simtypes.Account, denom string) (simtypes.Account, sdk.Coin, error) {
 	r.Shuffle(len(accs), func(i, j int) {

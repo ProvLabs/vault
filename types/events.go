@@ -385,6 +385,15 @@ func NewEventMaxSwapOutValueUpdated(vaultAddress, authority, maxSwapOut string) 
 	}
 }
 
+// NewEventMaxTotalValueUpdated creates a new EventMaxTotalValueUpdated event.
+func NewEventMaxTotalValueUpdated(vaultAddress, authority, maxTotalValue string) *EventMaxTotalValueUpdated {
+	return &EventMaxTotalValueUpdated{
+		VaultAddress:  vaultAddress,
+		Authority:     authority,
+		MaxTotalValue: maxTotalValue,
+	}
+}
+
 // NewEventNAVUpdated creates a new EventNAVUpdated event from a stored VaultNAV.
 // signer is the NAV authority address that performed the update.
 func NewEventNAVUpdated(vaultAddress string, nav VaultNAV, signer string) *EventNAVUpdated {

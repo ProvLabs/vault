@@ -81,6 +81,7 @@ Estimates how many **shares** would be minted for a given deposit of the vault's
   - total principal in the marker,
   - plus **accrued-but-unapplied interest** via `CalculateVaultTotalAssets`.
 - Floors where necessary to prevent over-mint.
+- Does not apply `min_swap_in_value`, `max_swap_in_value`, or `max_total_value`, so a deposit that `SwapIn` would reject is still priced. Compare against the `Vault` query or simulate `MsgSwapIn` to check those limits.
 
 **Common errors**
 - Unsupported deposit denom (not the underlying asset).

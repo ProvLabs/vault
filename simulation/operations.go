@@ -51,6 +51,7 @@ const (
 	OpWeightMsgUpdateMinSwapOutValue = "op_weight_msg_update_min_swap_out_value"
 	OpWeightMsgUpdateMaxSwapInValue  = "op_weight_msg_update_max_swap_in_value"
 	OpWeightMsgUpdateMaxSwapOutValue = "op_weight_msg_update_max_swap_out_value"
+	OpWeightMsgUpdateMaxTotalValue   = "op_weight_msg_update_max_total_value"
 	OpWeightMsgUpdateVaultNAV        = "op_weight_msg_update_vault_nav"
 	OpWeightMsgRemoveVaultNAV        = "op_weight_msg_remove_vault_nav"
 	OpWeightMsgUpdateNAVAuthority    = "op_weight_msg_update_nav_authority"
@@ -84,7 +85,8 @@ var DefaultWeights = map[string]int{
 	OpWeightMsgUpdateMinSwapInValue:  1,
 	OpWeightMsgUpdateMinSwapOutValue: 1,
 	OpWeightMsgUpdateMaxSwapInValue:  1,
-	OpWeightMsgUpdateMaxSwapOutValue: 2,
+	OpWeightMsgUpdateMaxSwapOutValue: 1,
+	OpWeightMsgUpdateMaxTotalValue:   1,
 	OpWeightMsgUpdateVaultNAV:        1,
 	OpWeightMsgRemoveVaultNAV:        1,
 	OpWeightMsgUpdateNAVAuthority:    1,
@@ -120,6 +122,7 @@ func WeightedOperations(simState module.SimulationState, k keeper.Keeper) simula
 		wUpdateMinSwapOutValue int
 		wUpdateMaxSwapInValue  int
 		wUpdateMaxSwapOutValue int
+		wUpdateMaxTotalValue   int
 		wUpdateVaultNAV        int
 		wRemoveVaultNAV        int
 		wUpdateNAVAuthority    int
@@ -153,6 +156,7 @@ func WeightedOperations(simState module.SimulationState, k keeper.Keeper) simula
 	simState.AppParams.GetOrGenerate(OpWeightMsgUpdateMinSwapOutValue, &wUpdateMinSwapOutValue, simState.Rand, func(_ *rand.Rand) { wUpdateMinSwapOutValue = DefaultWeights[OpWeightMsgUpdateMinSwapOutValue] })
 	simState.AppParams.GetOrGenerate(OpWeightMsgUpdateMaxSwapInValue, &wUpdateMaxSwapInValue, simState.Rand, func(_ *rand.Rand) { wUpdateMaxSwapInValue = DefaultWeights[OpWeightMsgUpdateMaxSwapInValue] })
 	simState.AppParams.GetOrGenerate(OpWeightMsgUpdateMaxSwapOutValue, &wUpdateMaxSwapOutValue, simState.Rand, func(_ *rand.Rand) { wUpdateMaxSwapOutValue = DefaultWeights[OpWeightMsgUpdateMaxSwapOutValue] })
+	simState.AppParams.GetOrGenerate(OpWeightMsgUpdateMaxTotalValue, &wUpdateMaxTotalValue, simState.Rand, func(_ *rand.Rand) { wUpdateMaxTotalValue = DefaultWeights[OpWeightMsgUpdateMaxTotalValue] })
 	simState.AppParams.GetOrGenerate(OpWeightMsgUpdateVaultNAV, &wUpdateVaultNAV, simState.Rand, func(_ *rand.Rand) { wUpdateVaultNAV = DefaultWeights[OpWeightMsgUpdateVaultNAV] })
 	simState.AppParams.GetOrGenerate(OpWeightMsgRemoveVaultNAV, &wRemoveVaultNAV, simState.Rand, func(_ *rand.Rand) { wRemoveVaultNAV = DefaultWeights[OpWeightMsgRemoveVaultNAV] })
 	simState.AppParams.GetOrGenerate(OpWeightMsgUpdateNAVAuthority, &wUpdateNAVAuthority, simState.Rand, func(_ *rand.Rand) { wUpdateNAVAuthority = DefaultWeights[OpWeightMsgUpdateNAVAuthority] })
@@ -186,6 +190,7 @@ func WeightedOperations(simState module.SimulationState, k keeper.Keeper) simula
 		simulation.NewWeightedOperation(wUpdateMinSwapOutValue, SimulateMsgUpdateMinSwapOutValue(k)),
 		simulation.NewWeightedOperation(wUpdateMaxSwapInValue, SimulateMsgUpdateMaxSwapInValue(k)),
 		simulation.NewWeightedOperation(wUpdateMaxSwapOutValue, SimulateMsgUpdateMaxSwapOutValue(k)),
+		simulation.NewWeightedOperation(wUpdateMaxTotalValue, SimulateMsgUpdateMaxTotalValue(k)),
 		simulation.NewWeightedOperation(wUpdateVaultNAV, SimulateMsgUpdateVaultNAV(k)),
 		simulation.NewWeightedOperation(wRemoveVaultNAV, SimulateMsgRemoveVaultNAV(k)),
 		simulation.NewWeightedOperation(wUpdateNAVAuthority, SimulateMsgUpdateNAVAuthority(k)),
@@ -1270,6 +1275,47 @@ func SimulateMsgUpdateMaxSwapOutValue(k keeper.Keeper) simtypes.Operation {
 		}
 
 		return simtypes.NewOperationMsg(msg, true, "successfully updated max swap out"), nil, nil
+	}
+}
+
+// SimulateMsgUpdateMaxTotalValue sets or clears a random vault's total value cap as a management authority.
+func SimulateMsgUpdateMaxTotalValue(k keeper.Keeper) simtypes.Operation {
+	return func(r *rand.Rand, _ *baseapp.BaseApp, ctx sdk.Context,
+		accs []simtypes.Account, _ string,
+	) (simtypes.OperationMsg, []simtypes.FutureOperation, error) {
+		err := Setup(ctx, r, k, k.AuthKeeper, k.BankKeeper, k.MarkerKeeper, accs)
+		if err != nil {
+			return simtypes.NoOpMsg(types.ModuleName, sdk.MsgTypeURL(&types.MsgCreateVaultRequest{}), "unable to setup initial state"), nil, err
+		}
+
+		vault, err := getRandomVault(r, k, ctx)
+		if err != nil {
+			return simtypes.NoOpMsg(types.ModuleName, sdk.MsgTypeURL(&types.MsgUpdateMaxTotalValueRequest{}), "unable to get random vault"), nil, nil
+		}
+
+		authority, err := getRandomManagementAuthority(r, ctx, vault, accs)
+		if err != nil {
+			return simtypes.NoOpMsg(types.ModuleName, sdk.MsgTypeURL(&types.MsgUpdateMaxTotalValueRequest{}), "unable to get random authority"), nil, nil
+		}
+
+		val, err := getRandomMaxTotalValue(r, k, ctx, *vault)
+		if err != nil {
+			return simtypes.NoOpMsg(types.ModuleName, sdk.MsgTypeURL(&types.MsgUpdateMaxTotalValueRequest{}), "unable to get random max total value"), nil, nil
+		}
+
+		msg := &types.MsgUpdateMaxTotalValueRequest{
+			Authority:     authority.Address.String(),
+			VaultAddress:  vault.GetAddress().String(),
+			MaxTotalValue: val,
+		}
+
+		handler := keeper.NewMsgServer(&k)
+		_, err = handler.UpdateMaxTotalValue(ctx, msg)
+		if err != nil {
+			return simtypes.NoOpMsg(types.ModuleName, sdk.MsgTypeURL(msg), err.Error()), nil, nil
+		}
+
+		return simtypes.NewOperationMsg(msg, true, "successfully updated max total value"), nil, nil
 	}
 }
 

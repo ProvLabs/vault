@@ -112,6 +112,7 @@ type VaultAccountI interface {
 //   - maxSwapInValue / maxSwapOutValue: maximum allowed amount of underlying asset for swaps.
 //     An empty string "" indicates no maximum limit. A value of "0" is invalid and rejected
 //     by validation (administrators should use Toggle messages to disable operations instead).
+//   - MaxTotalValue starts empty (no cap) and is set via MsgUpdateMaxTotalValueRequest.
 //
 // All swap limit values are represented as integer strings (cosmos.IntString).
 func NewVaultAccount(baseAcc *authtypes.BaseAccount, admin, shareDenom, underlyingAsset string, withdrawalDelay uint64, aumFeeBips uint32, minSwapInValue, minSwapOutValue, maxSwapInValue, maxSwapOutValue string) *VaultAccount {
@@ -139,6 +140,7 @@ func NewVaultAccount(baseAcc *authtypes.BaseAccount, admin, shareDenom, underlyi
 		MinSwapOutValue:        minSwapOutValue,
 		MaxSwapInValue:         maxSwapInValue,
 		MaxSwapOutValue:        maxSwapOutValue,
+		MaxTotalValue:          "",
 	}
 }
 
@@ -351,7 +353,28 @@ func (v VaultAccount) Validate() error {
 		return fmt.Errorf("failed to validate swap-out limits: %w", err)
 	}
 
+	if err := ValidateSwapLimits("", v.MaxTotalValue); err != nil {
+		return fmt.Errorf("failed to validate max total value: %w", err)
+	}
+
 	return nil
+}
+
+// ExceedsMaxTotalValue reports whether adding deposit to tvv would push the vault past its MaxTotalValue.
+// An empty MaxTotalValue means no cap, and a sum too large to represent always exceeds it.
+func (v VaultAccount) ExceedsMaxTotalValue(tvv, deposit sdkmath.Int) (bool, error) {
+	if v.MaxTotalValue == "" {
+		return false, nil
+	}
+	maxTotal, err := ParseIntString("max total value", v.MaxTotalValue)
+	if err != nil {
+		return false, fmt.Errorf("failed to parse max total value: %w", err)
+	}
+	total, err := tvv.SafeAdd(deposit)
+	if err != nil {
+		return true, nil
+	}
+	return total.GT(maxTotal), nil
 }
 
 // parseAccrualRemainder parses a persisted remainder string, treating empty as zero so

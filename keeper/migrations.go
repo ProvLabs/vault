@@ -282,6 +282,39 @@ func (k Keeper) migrateEnableMarkerDepositProtection(ctx sdk.Context) error {
 	return nil
 }
 
+// migrateAccrualRemainderDefaults sets empty legacy InterestRemainder and FeeRemainder
+// fields to an explicit zero. A vault it cannot persist is logged and skipped.
+func (k Keeper) migrateAccrualRemainderDefaults(ctx sdk.Context) {
+	zero := math.LegacyZeroDec().String()
+
+	for _, acc := range k.AuthKeeper.GetAllAccounts(ctx) {
+		vault, ok := acc.(*types.VaultAccount)
+		if !ok {
+			continue
+		}
+
+		changed := false
+		if vault.InterestRemainder == "" {
+			vault.InterestRemainder = zero
+			changed = true
+		}
+		if vault.FeeRemainder == "" {
+			vault.FeeRemainder = zero
+			changed = true
+		}
+		if !changed {
+			continue
+		}
+
+		if err := k.SetVaultAccount(ctx, vault); err != nil {
+			k.getLogger(ctx).Error("skipping accrual remainder normalization for vault that fails current validation",
+				"vault", vault.Address,
+				"err", err,
+			)
+		}
+	}
+}
+
 // migrateEnableGovOnlyVaultCreation turns the gov_only_vault_creation param on for mainnet,
 // which enforced the governance gate before the param existed. Idempotent.
 func (k Keeper) migrateEnableGovOnlyVaultCreation(ctx sdk.Context) error {

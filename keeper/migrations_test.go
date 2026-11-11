@@ -7,7 +7,6 @@ import (
 	sdkmath "cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
-
 	markertypes "github.com/provenance-io/provenance/x/marker/types"
 
 	vault "github.com/provlabs/vault"
@@ -329,6 +328,97 @@ func (s *TestSuite) TestKeeper_MigrateFlattenLegacyVaultFailingCurrentValidation
 		s.Equal(underlying, gotHealthy.PaymentDenom, "a healthy vault must still be flattened alongside one that fails validation")
 		s.False(gotHealthy.Paused, "a healthy vault must not be paused by the migration")
 	})
+}
+
+func (s *TestSuite) TestKeeper_MigrateAccrualRemainderDefaults() {
+	zeroDec := sdkmath.LegacyZeroDec().String()
+	carriedRemainder := "0.250000000000000000"
+
+	runMigration := func() {
+		s.Require().NoError(keeper.NewMigrator(s.simApp.VaultKeeper).Migrate3to4(s.ctx), "3->4 migration should succeed")
+	}
+
+	getVault := func(addr sdk.AccAddress) *types.VaultAccount {
+		acct := s.simApp.AccountKeeper.GetAccount(s.ctx, addr)
+		s.Require().NotNil(acct, "vault account should exist after migration")
+		vault, ok := acct.(*types.VaultAccount)
+		s.Require().True(ok, "account at %s should be a VaultAccount", addr)
+		return vault
+	}
+
+	tests := []struct {
+		name                      string
+		interestRemainder         string
+		feeRemainder              string
+		expectedInterestRemainder string
+		expectedFeeRemainder      string
+	}{
+		{
+			name:                      "legacy empty remainders normalize to explicit zero",
+			interestRemainder:         "",
+			feeRemainder:              "",
+			expectedInterestRemainder: zeroDec,
+			expectedFeeRemainder:      zeroDec,
+		},
+		{
+			name:                      "only the empty remainder is normalized, a carried value is preserved",
+			interestRemainder:         carriedRemainder,
+			feeRemainder:              "",
+			expectedInterestRemainder: carriedRemainder,
+			expectedFeeRemainder:      zeroDec,
+		},
+		{
+			name:                      "vault already carrying both remainders is left unchanged",
+			interestRemainder:         carriedRemainder,
+			feeRemainder:              carriedRemainder,
+			expectedInterestRemainder: carriedRemainder,
+			expectedFeeRemainder:      carriedRemainder,
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			shareDenom := "vshareremainder"
+			s.requireAddFinalizeAndActivateMarker(sdk.NewInt64Coin("ylds", 1_000_000), s.adminAddr)
+			_, err := s.k.CreateVault(s.ctx, &types.MsgCreateVaultRequest{
+				Admin:           s.adminAddr.String(),
+				ShareDenom:      shareDenom,
+				UnderlyingAsset: "ylds",
+			})
+			s.Require().NoError(err, "failed to create vault for share denom %s", shareDenom)
+
+			vaultAddr := types.GetVaultAddress(shareDenom)
+			vault := getVault(vaultAddr)
+			vault.InterestRemainder = tc.interestRemainder
+			vault.FeeRemainder = tc.feeRemainder
+			s.simApp.AccountKeeper.SetAccount(s.ctx, vault)
+
+			nonVaultAddr := sdk.AccAddress([]byte("non-vault-account-addr____"))
+			s.simApp.AccountKeeper.SetAccount(s.ctx, s.simApp.AccountKeeper.NewAccountWithAddress(s.ctx, nonVaultAddr))
+
+			runMigration()
+
+			got := getVault(vaultAddr)
+			s.Equal(tc.expectedInterestRemainder, got.InterestRemainder,
+				"interest remainder after migration mismatch for vault %s", vaultAddr)
+			s.Equal(tc.expectedFeeRemainder, got.FeeRemainder,
+				"fee remainder after migration mismatch for vault %s", vaultAddr)
+
+			gotNonVault := s.simApp.AccountKeeper.GetAccount(s.ctx, nonVaultAddr)
+			s.Require().NotNil(gotNonVault, "non-vault account should still exist after migration")
+			_, isVault := gotNonVault.(*types.VaultAccount)
+			s.False(isVault, "non-vault account must not be converted by the migration")
+
+			runMigration()
+
+			got = getVault(vaultAddr)
+			s.Equal(tc.expectedInterestRemainder, got.InterestRemainder,
+				"the 3->4 migration should be idempotent for the interest remainder of vault %s", vaultAddr)
+			s.Equal(tc.expectedFeeRemainder, got.FeeRemainder,
+				"the 3->4 migration should be idempotent for the fee remainder of vault %s", vaultAddr)
+		})
+	}
 }
 
 func (s *TestSuite) TestVaultModule_RunMigrations() {

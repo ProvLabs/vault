@@ -50,6 +50,8 @@ var (
 	fd_VaultAccount_max_swap_in_value        protoreflect.FieldDescriptor
 	fd_VaultAccount_max_swap_out_value       protoreflect.FieldDescriptor
 	fd_VaultAccount_nav_authority            protoreflect.FieldDescriptor
+	fd_VaultAccount_interest_remainder       protoreflect.FieldDescriptor
+	fd_VaultAccount_fee_remainder            protoreflect.FieldDescriptor
 )
 
 func init() {
@@ -86,6 +88,8 @@ func init() {
 	fd_VaultAccount_max_swap_in_value = md_VaultAccount.Fields().ByName("max_swap_in_value")
 	fd_VaultAccount_max_swap_out_value = md_VaultAccount.Fields().ByName("max_swap_out_value")
 	fd_VaultAccount_nav_authority = md_VaultAccount.Fields().ByName("nav_authority")
+	fd_VaultAccount_interest_remainder = md_VaultAccount.Fields().ByName("interest_remainder")
+	fd_VaultAccount_fee_remainder = md_VaultAccount.Fields().ByName("fee_remainder")
 }
 
 var _ protoreflect.Message = (*fastReflection_VaultAccount)(nil)
@@ -339,6 +343,18 @@ func (x *fastReflection_VaultAccount) Range(f func(protoreflect.FieldDescriptor,
 			return
 		}
 	}
+	if x.InterestRemainder != "" {
+		value := protoreflect.ValueOfString(x.InterestRemainder)
+		if !f(fd_VaultAccount_interest_remainder, value) {
+			return
+		}
+	}
+	if x.FeeRemainder != "" {
+		value := protoreflect.ValueOfString(x.FeeRemainder)
+		if !f(fd_VaultAccount_fee_remainder, value) {
+			return
+		}
+	}
 }
 
 // Has reports whether a field is populated.
@@ -416,6 +432,10 @@ func (x *fastReflection_VaultAccount) Has(fd protoreflect.FieldDescriptor) bool 
 		return x.MaxSwapOutValue != ""
 	case "provlabs.vault.v1.VaultAccount.nav_authority":
 		return x.NavAuthority != ""
+	case "provlabs.vault.v1.VaultAccount.interest_remainder":
+		return x.InterestRemainder != ""
+	case "provlabs.vault.v1.VaultAccount.fee_remainder":
+		return x.FeeRemainder != ""
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: provlabs.vault.v1.VaultAccount"))
@@ -494,6 +514,10 @@ func (x *fastReflection_VaultAccount) Clear(fd protoreflect.FieldDescriptor) {
 		x.MaxSwapOutValue = ""
 	case "provlabs.vault.v1.VaultAccount.nav_authority":
 		x.NavAuthority = ""
+	case "provlabs.vault.v1.VaultAccount.interest_remainder":
+		x.InterestRemainder = ""
+	case "provlabs.vault.v1.VaultAccount.fee_remainder":
+		x.FeeRemainder = ""
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: provlabs.vault.v1.VaultAccount"))
@@ -603,6 +627,12 @@ func (x *fastReflection_VaultAccount) Get(descriptor protoreflect.FieldDescripto
 	case "provlabs.vault.v1.VaultAccount.nav_authority":
 		value := x.NavAuthority
 		return protoreflect.ValueOfString(value)
+	case "provlabs.vault.v1.VaultAccount.interest_remainder":
+		value := x.InterestRemainder
+		return protoreflect.ValueOfString(value)
+	case "provlabs.vault.v1.VaultAccount.fee_remainder":
+		value := x.FeeRemainder
+		return protoreflect.ValueOfString(value)
 	default:
 		if descriptor.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: provlabs.vault.v1.VaultAccount"))
@@ -685,6 +715,10 @@ func (x *fastReflection_VaultAccount) Set(fd protoreflect.FieldDescriptor, value
 		x.MaxSwapOutValue = value.Interface().(string)
 	case "provlabs.vault.v1.VaultAccount.nav_authority":
 		x.NavAuthority = value.Interface().(string)
+	case "provlabs.vault.v1.VaultAccount.interest_remainder":
+		x.InterestRemainder = value.Interface().(string)
+	case "provlabs.vault.v1.VaultAccount.fee_remainder":
+		x.FeeRemainder = value.Interface().(string)
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: provlabs.vault.v1.VaultAccount"))
@@ -779,6 +813,10 @@ func (x *fastReflection_VaultAccount) Mutable(fd protoreflect.FieldDescriptor) p
 		panic(fmt.Errorf("field max_swap_out_value of message provlabs.vault.v1.VaultAccount is not mutable"))
 	case "provlabs.vault.v1.VaultAccount.nav_authority":
 		panic(fmt.Errorf("field nav_authority of message provlabs.vault.v1.VaultAccount is not mutable"))
+	case "provlabs.vault.v1.VaultAccount.interest_remainder":
+		panic(fmt.Errorf("field interest_remainder of message provlabs.vault.v1.VaultAccount is not mutable"))
+	case "provlabs.vault.v1.VaultAccount.fee_remainder":
+		panic(fmt.Errorf("field fee_remainder of message provlabs.vault.v1.VaultAccount is not mutable"))
 	default:
 		if fd.IsExtension() {
 			panic(fmt.Errorf("proto3 declared messages do not support extensions: provlabs.vault.v1.VaultAccount"))
@@ -857,6 +895,10 @@ func (x *fastReflection_VaultAccount) NewField(fd protoreflect.FieldDescriptor) 
 	case "provlabs.vault.v1.VaultAccount.max_swap_out_value":
 		return protoreflect.ValueOfString("")
 	case "provlabs.vault.v1.VaultAccount.nav_authority":
+		return protoreflect.ValueOfString("")
+	case "provlabs.vault.v1.VaultAccount.interest_remainder":
+		return protoreflect.ValueOfString("")
+	case "provlabs.vault.v1.VaultAccount.fee_remainder":
 		return protoreflect.ValueOfString("")
 	default:
 		if fd.IsExtension() {
@@ -1040,6 +1082,14 @@ func (x *fastReflection_VaultAccount) ProtoMethods() *protoiface.Methods {
 		if l > 0 {
 			n += 2 + l + runtime.Sov(uint64(l))
 		}
+		l = len(x.InterestRemainder)
+		if l > 0 {
+			n += 2 + l + runtime.Sov(uint64(l))
+		}
+		l = len(x.FeeRemainder)
+		if l > 0 {
+			n += 2 + l + runtime.Sov(uint64(l))
+		}
 		if x.unknownFields != nil {
 			n += len(x.unknownFields)
 		}
@@ -1068,6 +1118,24 @@ func (x *fastReflection_VaultAccount) ProtoMethods() *protoiface.Methods {
 		if x.unknownFields != nil {
 			i -= len(x.unknownFields)
 			copy(dAtA[i:], x.unknownFields)
+		}
+		if len(x.FeeRemainder) > 0 {
+			i -= len(x.FeeRemainder)
+			copy(dAtA[i:], x.FeeRemainder)
+			i = runtime.EncodeVarint(dAtA, i, uint64(len(x.FeeRemainder)))
+			i--
+			dAtA[i] = 0x2
+			i--
+			dAtA[i] = 0x8a
+		}
+		if len(x.InterestRemainder) > 0 {
+			i -= len(x.InterestRemainder)
+			copy(dAtA[i:], x.InterestRemainder)
+			i = runtime.EncodeVarint(dAtA, i, uint64(len(x.InterestRemainder)))
+			i--
+			dAtA[i] = 0x2
+			i--
+			dAtA[i] = 0x82
 		}
 		if x.PausedForced {
 			i--
@@ -2267,6 +2335,70 @@ func (x *fastReflection_VaultAccount) ProtoMethods() *protoiface.Methods {
 					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
 				}
 				x.NavAuthority = string(dAtA[iNdEx:postIndex])
+				iNdEx = postIndex
+			case 32:
+				if wireType != 2 {
+					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, fmt.Errorf("proto: wrong wireType = %d for field InterestRemainder", wireType)
+				}
+				var stringLen uint64
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrIntOverflow
+					}
+					if iNdEx >= l {
+						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					stringLen |= uint64(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				intStringLen := int(stringLen)
+				if intStringLen < 0 {
+					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
+				}
+				postIndex := iNdEx + intStringLen
+				if postIndex < 0 {
+					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
+				}
+				if postIndex > l {
+					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
+				}
+				x.InterestRemainder = string(dAtA[iNdEx:postIndex])
+				iNdEx = postIndex
+			case 33:
+				if wireType != 2 {
+					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, fmt.Errorf("proto: wrong wireType = %d for field FeeRemainder", wireType)
+				}
+				var stringLen uint64
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrIntOverflow
+					}
+					if iNdEx >= l {
+						return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					stringLen |= uint64(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				intStringLen := int(stringLen)
+				if intStringLen < 0 {
+					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
+				}
+				postIndex := iNdEx + intStringLen
+				if postIndex < 0 {
+					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, runtime.ErrInvalidLength
+				}
+				if postIndex > l {
+					return protoiface.UnmarshalOutput{NoUnkeyedLiterals: input.NoUnkeyedLiterals, Flags: input.Flags}, io.ErrUnexpectedEOF
+				}
+				x.FeeRemainder = string(dAtA[iNdEx:postIndex])
 				iNdEx = postIndex
 			default:
 				iNdEx = preIndex
@@ -5249,6 +5381,15 @@ type VaultAccount struct {
 	// table via MsgUpdateVaultNAV. If empty, the vault admin is treated as the NAV
 	// authority. It is rotated only via MsgUpdateNAVAuthority.
 	NavAuthority string `protobuf:"bytes,29,opt,name=nav_authority,json=navAuthority,proto3" json:"nav_authority,omitempty"`
+	// interest_remainder is the sub-unit fraction of interest, in the underlying_asset,
+	// carried between settlements so truncation never discards yield. It can be negative
+	// (negative rates), its magnitude is always below one whole unit, and an empty string
+	// is the legacy zero.
+	InterestRemainder string `protobuf:"bytes,32,opt,name=interest_remainder,json=interestRemainder,proto3" json:"interest_remainder,omitempty"`
+	// fee_remainder is the sub-unit fraction of the AUM fee, in the underlying_asset,
+	// carried between collections so truncation never discards protocol revenue. It is
+	// never negative, always below one whole unit, and an empty string is the legacy zero.
+	FeeRemainder string `protobuf:"bytes,33,opt,name=fee_remainder,json=feeRemainder,proto3" json:"fee_remainder,omitempty"`
 }
 
 func (x *VaultAccount) Reset() {
@@ -5485,6 +5626,20 @@ func (x *VaultAccount) GetMaxSwapOutValue() string {
 func (x *VaultAccount) GetNavAuthority() string {
 	if x != nil {
 		return x.NavAuthority
+	}
+	return ""
+}
+
+func (x *VaultAccount) GetInterestRemainder() string {
+	if x != nil {
+		return x.InterestRemainder
+	}
+	return ""
+}
+
+func (x *VaultAccount) GetFeeRemainder() string {
+	if x != nil {
+		return x.FeeRemainder
 	}
 	return ""
 }
@@ -5797,7 +5952,7 @@ var file_provlabs_vault_v1_vault_proto_rawDesc = []byte{
 	0x6f, 0x67, 0x6f, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x2f, 0x67, 0x6f, 0x67, 0x6f, 0x2e, 0x70, 0x72,
 	0x6f, 0x74, 0x6f, 0x1a, 0x1f, 0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x2f, 0x70, 0x72, 0x6f, 0x74,
 	0x6f, 0x62, 0x75, 0x66, 0x2f, 0x74, 0x69, 0x6d, 0x65, 0x73, 0x74, 0x61, 0x6d, 0x70, 0x2e, 0x70,
-	0x72, 0x6f, 0x74, 0x6f, 0x22, 0xa9, 0x0d, 0x0a, 0x0c, 0x56, 0x61, 0x75, 0x6c, 0x74, 0x41, 0x63,
+	0x72, 0x6f, 0x74, 0x6f, 0x22, 0xa9, 0x0e, 0x0a, 0x0c, 0x56, 0x61, 0x75, 0x6c, 0x74, 0x41, 0x63,
 	0x63, 0x6f, 0x75, 0x6e, 0x74, 0x12, 0x49, 0x0a, 0x0c, 0x62, 0x61, 0x73, 0x65, 0x5f, 0x61, 0x63,
 	0x63, 0x6f, 0x75, 0x6e, 0x74, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x20, 0x2e, 0x63, 0x6f,
 	0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x61, 0x75, 0x74, 0x68, 0x2e, 0x76, 0x31, 0x62, 0x65, 0x74, 0x61,
@@ -5904,6 +6059,14 @@ var file_provlabs_vault_v1_vault_proto_rawDesc = []byte{
 	0x74, 0x79, 0x18, 0x1d, 0x20, 0x01, 0x28, 0x09, 0x42, 0x18, 0xd2, 0xb4, 0x2d, 0x14, 0x63, 0x6f,
 	0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x41, 0x64, 0x64, 0x72, 0x65, 0x73, 0x73, 0x53, 0x74, 0x72, 0x69,
 	0x6e, 0x67, 0x52, 0x0c, 0x6e, 0x61, 0x76, 0x41, 0x75, 0x74, 0x68, 0x6f, 0x72, 0x69, 0x74, 0x79,
+	0x12, 0x43, 0x0a, 0x12, 0x69, 0x6e, 0x74, 0x65, 0x72, 0x65, 0x73, 0x74, 0x5f, 0x72, 0x65, 0x6d,
+	0x61, 0x69, 0x6e, 0x64, 0x65, 0x72, 0x18, 0x20, 0x20, 0x01, 0x28, 0x09, 0x42, 0x14, 0xd2, 0xb4,
+	0x2d, 0x10, 0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x44, 0x65, 0x63, 0x53, 0x74, 0x72, 0x69,
+	0x6e, 0x67, 0x52, 0x11, 0x69, 0x6e, 0x74, 0x65, 0x72, 0x65, 0x73, 0x74, 0x52, 0x65, 0x6d, 0x61,
+	0x69, 0x6e, 0x64, 0x65, 0x72, 0x12, 0x39, 0x0a, 0x0d, 0x66, 0x65, 0x65, 0x5f, 0x72, 0x65, 0x6d,
+	0x61, 0x69, 0x6e, 0x64, 0x65, 0x72, 0x18, 0x21, 0x20, 0x01, 0x28, 0x09, 0x42, 0x14, 0xd2, 0xb4,
+	0x2d, 0x10, 0x63, 0x6f, 0x73, 0x6d, 0x6f, 0x73, 0x2e, 0x44, 0x65, 0x63, 0x53, 0x74, 0x72, 0x69,
+	0x6e, 0x67, 0x52, 0x0c, 0x66, 0x65, 0x65, 0x52, 0x65, 0x6d, 0x61, 0x69, 0x6e, 0x64, 0x65, 0x72,
 	0x22, 0xaf, 0x02, 0x0a, 0x08, 0x56, 0x61, 0x75, 0x6c, 0x74, 0x4e, 0x41, 0x56, 0x12, 0x14, 0x0a,
 	0x05, 0x64, 0x65, 0x6e, 0x6f, 0x6d, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x05, 0x64, 0x65,
 	0x6e, 0x6f, 0x6d, 0x12, 0x35, 0x0a, 0x05, 0x70, 0x72, 0x69, 0x63, 0x65, 0x18, 0x02, 0x20, 0x01,

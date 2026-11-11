@@ -191,6 +191,187 @@ func (s *TestSuite) TestKeeper_ReconcileVault() {
 	}
 }
 
+func (s *TestSuite) TestKeeper_CalculateAccruedAUMFee_FoldsCarriedRemainder() {
+	baseTime := time.Unix(1_700_000_000, 0)
+	grossTVV := sdkmath.NewInt(100_000_000)
+
+	tests := []struct {
+		name              string
+		feeRemainder      string
+		expectedFee       sdkmath.Int
+		expectedErrSubstr string
+	}{
+		{
+			name:         "no carried remainder, the sub-unit fraction truncates away",
+			feeRemainder: "",
+			expectedFee:  sdkmath.NewInt(4),
+		},
+		{
+			name:         "carried remainder pushes the accrued fee across a whole unit",
+			feeRemainder: "0.5",
+			expectedFee:  sdkmath.NewInt(5),
+		},
+		{
+			name:              "unparseable remainder fails the estimate closed",
+			feeRemainder:      "garbage",
+			expectedErrSubstr: "failed to parse accrual remainder",
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.ctx = s.ctx.WithBlockTime(baseTime.Add(157 * time.Second))
+			vault := types.VaultAccount{
+				UnderlyingAsset: "underlying",
+				AumFeeBips:      100,
+				FeePeriodStart:  baseTime.Unix(),
+				FeeRemainder:    tc.feeRemainder,
+			}
+
+			fee, err := s.k.CalculateAccruedAUMFee(s.ctx, vault, grossTVV)
+			if tc.expectedErrSubstr != "" {
+				s.Require().Error(err, "estimate with fee remainder %q should fail for case: %s", tc.feeRemainder, tc.name)
+				s.Require().Contains(err.Error(), tc.expectedErrSubstr, "error mismatch for case: %s", tc.name)
+			} else {
+				s.Require().NoError(err, "estimate with fee remainder %q should succeed for case: %s", tc.feeRemainder, tc.name)
+				s.Assert().Equal(tc.expectedFee.String(), fee.String(),
+					"accrued fee on %s at 100 bips over 157s with carried remainder %q mismatch for case: %s", grossTVV, tc.feeRemainder, tc.name)
+			}
+		})
+	}
+}
+
+func (s *TestSuite) TestKeeper_ReconcileVault_UnparseableRemainderFailsClosed() {
+	shareDenom := "vaultshares"
+	underlying := sdk.NewInt64Coin("underlying", 100_000_000)
+	totalShares := sdk.NewInt64Coin(shareDenom, 1_000_000_000)
+	baseTime := time.Unix(1_700_000_000, 0)
+
+	tests := []struct {
+		name              string
+		interestRemainder string
+		feeRemainder      string
+		expectedErrSubstr string
+	}{
+		{
+			name:              "unparseable interest remainder fails the reconcile without moving funds",
+			interestRemainder: "garbage",
+			feeRemainder:      "",
+			expectedErrSubstr: "failed to parse interest remainder",
+		},
+		{
+			name:              "unparseable fee remainder fails the reconcile without moving funds",
+			interestRemainder: "",
+			feeRemainder:      "garbage",
+			expectedErrSubstr: "failed to parse fee remainder",
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			vaultAddr, vault := s.setupReconcileVault("0.05", baseTime.Unix(), false, underlying, shareDenom, totalShares, baseTime)
+			vault.InterestRemainder = tc.interestRemainder
+			vault.FeeRemainder = tc.feeRemainder
+			s.k.AuthKeeper.SetAccount(s.ctx, vault)
+
+			s.ctx = s.ctx.WithBlockTime(baseTime.Add(time.Hour))
+			v, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "failed to get vault %s before reconcile", vaultAddr)
+
+			err = s.k.TestAccessor_reconcileVault(s.T(), s.ctx, v)
+			s.Require().Error(err, "reconcile must fail closed on an unparseable remainder for case: %s", tc.name)
+			s.Require().Contains(err.Error(), tc.expectedErrSubstr, "error mismatch for case: %s", tc.name)
+
+			s.assertVaultAndMarkerBalances(vaultAddr, shareDenom, underlying.Denom, underlying.Amount, underlying.Amount)
+		})
+	}
+}
+
+func (s *TestSuite) TestKeeper_ReconcileVault_SubUnitAccrualCarriesAcrossReconciles() {
+	tests := []struct {
+		name                      string
+		interestRate              string
+		aumFeeBips                uint32
+		expectedMarkerDelta       sdkmath.Int
+		expectedVaultDelta        sdkmath.Int
+		expectedCollectorDelta    sdkmath.Int
+		expectInterestRemainder   bool
+		expectNegativeInterestRem bool
+		expectFeeRemainder        bool
+	}{
+		{
+			name:                    "positive interest below one unit per window settles the same total as a single window",
+			interestRate:            "0.05",
+			aumFeeBips:              0,
+			expectedMarkerDelta:     sdkmath.NewInt(9),
+			expectedVaultDelta:      sdkmath.NewInt(-9),
+			expectedCollectorDelta:  sdkmath.ZeroInt(),
+			expectInterestRemainder: true,
+		},
+		{
+			name:                      "negative interest below one unit per window reclaims the same total as a single window",
+			interestRate:              "-0.05",
+			aumFeeBips:                0,
+			expectedMarkerDelta:       sdkmath.NewInt(-9),
+			expectedVaultDelta:        sdkmath.NewInt(9),
+			expectedCollectorDelta:    sdkmath.ZeroInt(),
+			expectInterestRemainder:   true,
+			expectNegativeInterestRem: true,
+		},
+		{
+			name:                   "AUM fee below one unit per window collects the same total as a single window",
+			interestRate:           "0.0",
+			aumFeeBips:             100,
+			expectedMarkerDelta:    sdkmath.NewInt(-1),
+			expectedVaultDelta:     sdkmath.ZeroInt(),
+			expectedCollectorDelta: sdkmath.OneInt(),
+			expectFeeRemainder:     true,
+		},
+	}
+
+	windowSeconds := int64(5)
+	windowCount := 12
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			short := s.runSubUnitAccrualScenario(tc.interestRate, tc.aumFeeBips, windowSeconds, windowCount)
+			long := s.runSubUnitAccrualScenario(tc.interestRate, tc.aumFeeBips, windowSeconds*int64(windowCount), 1)
+
+			s.Assert().Equal(tc.expectedMarkerDelta.String(), short.markerDelta.String(),
+				"marker delta over %d short windows should settle the sub-unit accruals for case: %s", windowCount, tc.name)
+			s.Assert().Equal(tc.expectedVaultDelta.String(), short.vaultDelta.String(),
+				"vault reserves delta over %d short windows mismatch for case: %s", windowCount, tc.name)
+			s.Assert().Equal(tc.expectedCollectorDelta.String(), short.collectorDelta.String(),
+				"fee collector delta over %d short windows mismatch for case: %s", windowCount, tc.name)
+
+			s.Assert().Equal(long.markerDelta.String(), short.markerDelta.String(),
+				"short-window reconciles must settle the same marker total as one long window for case: %s", tc.name)
+			s.Assert().Equal(long.vaultDelta.String(), short.vaultDelta.String(),
+				"short-window reconciles must move the same reserves total as one long window for case: %s", tc.name)
+			s.Assert().Equal(long.collectorDelta.String(), short.collectorDelta.String(),
+				"short-window reconciles must collect the same fee total as one long window for case: %s", tc.name)
+
+			if tc.expectInterestRemainder {
+				remainder, err := sdkmath.LegacyNewDecFromStr(short.interestRemainder)
+				s.Require().NoError(err, "final interest remainder %q should be a parseable decimal for case: %s", short.interestRemainder, tc.name)
+				s.Assert().False(remainder.IsZero(), "interest remainder should carry the sub-unit fraction for case: %s", tc.name)
+				s.Assert().True(remainder.Abs().LT(sdkmath.LegacyOneDec()),
+					"interest remainder magnitude must stay below one whole unit, got %s for case: %s", remainder, tc.name)
+				s.Assert().Equal(tc.expectNegativeInterestRem, remainder.IsNegative(),
+					"interest remainder sign mismatch, got %s for case: %s", remainder, tc.name)
+			}
+			if tc.expectFeeRemainder {
+				remainder, err := sdkmath.LegacyNewDecFromStr(short.feeRemainder)
+				s.Require().NoError(err, "final fee remainder %q should be a parseable decimal for case: %s", short.feeRemainder, tc.name)
+				s.Assert().True(remainder.IsPositive(), "fee remainder should carry the sub-unit fraction, got %s for case: %s", remainder, tc.name)
+				s.Assert().True(remainder.LT(sdkmath.LegacyOneDec()),
+					"fee remainder must stay below one whole unit, got %s for case: %s", remainder, tc.name)
+			}
+		})
+	}
+}
+
 func (s *TestSuite) TestKeeper_PerformVaultReconcile_CompositeWithOutstandingFee() {
 	shareDenom := "composite.shares"
 	underlyingDenom := "underlying"
@@ -1303,7 +1484,7 @@ func (s *TestSuite) TestKeeper_CanPayInterestDuration() {
 	vaultAddr := types.GetVaultAddress(shareDenom)
 	markerAddr := markertypes.MustGetMarkerAddress(shareDenom)
 
-	createVaultWithRate := func(rate string) *types.VaultAccount {
+	createVaultWithRate := func(rate, interestRemainder string) *types.VaultAccount {
 		s.requireAddFinalizeAndActivateMarker(underlying, s.adminAddr)
 		_, err := s.k.CreateVault(s.ctx, &types.MsgCreateVaultRequest{
 			Admin:           s.adminAddr.String(),
@@ -1315,19 +1496,22 @@ func (s *TestSuite) TestKeeper_CanPayInterestDuration() {
 		vault, err := s.k.GetVault(s.ctx, vaultAddr)
 		s.Require().NoError(err, "failed to get vault in createVaultWithRate")
 		vault.CurrentInterestRate = rate
+		vault.InterestRemainder = interestRemainder
 		s.k.AuthKeeper.SetAccount(s.ctx, vault)
 		return vault
 	}
 
 	oneDay := int64(24 * time.Hour / time.Second)
+	oneDayAt100PercentOn100kTruncated := sdkmath.NewInt(274)
 
 	tests := []struct {
-		name          string
-		rate          string
-		duration      int64
-		fundReserves  sdkmath.Int
-		fundPrincipal sdkmath.Int
-		expectOK      bool
+		name              string
+		rate              string
+		interestRemainder string
+		duration          int64
+		fundReserves      sdkmath.Int
+		fundPrincipal     sdkmath.Int
+		expectOK          bool
 	}{
 		{
 			name:          "zero duration always OK",
@@ -1369,13 +1553,57 @@ func (s *TestSuite) TestKeeper_CanPayInterestDuration() {
 			fundPrincipal: sdkmath.NewInt(100_000),
 			expectOK:      true,
 		},
+		{
+			name:          "reserves equal the truncated forecast with no carried remainder",
+			rate:          "1.0",
+			duration:      oneDay,
+			fundReserves:  oneDayAt100PercentOn100kTruncated,
+			fundPrincipal: sdkmath.NewInt(100_000),
+			expectOK:      true,
+		},
+		{
+			name:              "carried remainder pushes the forecast one unit past reserves that equal the truncated amount",
+			rate:              "1.0",
+			interestRemainder: "0.7",
+			duration:          oneDay,
+			fundReserves:      oneDayAt100PercentOn100kTruncated,
+			fundPrincipal:     sdkmath.NewInt(100_000),
+			expectOK:          false,
+		},
+		{
+			name:              "carried remainder alone makes a sub-unit accrual due, empty reserves cannot pay it",
+			rate:              "1.0",
+			interestRemainder: "0.999",
+			duration:          1,
+			fundReserves:      sdkmath.NewInt(0),
+			fundPrincipal:     sdkmath.NewInt(100_000),
+			expectOK:          false,
+		},
+		{
+			name:              "carried remainder alone makes a sub-unit accrual due, one unit of reserves pays it",
+			rate:              "1.0",
+			interestRemainder: "0.999",
+			duration:          1,
+			fundReserves:      sdkmath.NewInt(1),
+			fundPrincipal:     sdkmath.NewInt(100_000),
+			expectOK:          true,
+		},
+		{
+			name:              "negative carried remainder makes a sub-unit reclaim due, principal covers it",
+			rate:              "-1.0",
+			interestRemainder: "-0.999",
+			duration:          1,
+			fundReserves:      sdkmath.NewInt(0),
+			fundPrincipal:     sdkmath.NewInt(100_000),
+			expectOK:          true,
+		},
 	}
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
 			s.SetupTest()
 
-			vault := createVaultWithRate(tc.rate)
+			vault := createVaultWithRate(tc.rate, tc.interestRemainder)
 
 			if tc.fundReserves.IsPositive() {
 				s.Require().NoError(FundAccount(
@@ -1396,8 +1624,8 @@ func (s *TestSuite) TestKeeper_CanPayInterestDuration() {
 			}
 
 			ok, err := s.k.CanPayInterestDuration(s.ctx, vault, tc.duration)
-			s.Require().NoError(err, "error checking CanPayInterestDuration")
-			s.Require().Equal(tc.expectOK, ok, "unexpected CanPayInterestDuration result")
+			s.Require().NoError(err, "error checking CanPayInterestDuration for case: %s", tc.name)
+			s.Require().Equal(tc.expectOK, ok, "unexpected CanPayInterestDuration result for case: %s", tc.name)
 		})
 	}
 }
@@ -1494,8 +1722,7 @@ func (s *TestSuite) TestKeeper_PerformVaultInterestTransfer_PositiveInterest_Use
 	principalCoin := sdk.NewCoin(underlying.Denom, principalTvv)
 	periodDuration := s.ctx.BlockTime().Unix() - vault.PeriodStart
 
-	interestEarned, err := interest.CalculateInterestEarned(principalCoin, vault.CurrentInterestRate, periodDuration)
-	s.Require().NoError(err, "failed to calculate interest earned")
+	interestEarned := s.expectedSettledInterest(vault, principalCoin, periodDuration)
 	s.Require().True(interestEarned.IsPositive(), "expected positive interest earned")
 
 	err = s.k.TestAccessor_reconcileVault(s.T(), s.ctx, vault)
@@ -1619,8 +1846,7 @@ func (s *TestSuite) TestKeeper_PerformVaultInterestTransfer_PositiveInterest_Use
 	principalCoin := sdk.NewCoin(underlying.Denom, principalTvv)
 	periodDuration := s.ctx.BlockTime().Unix() - vault.PeriodStart
 
-	interestEarned, err := interest.CalculateInterestEarned(principalCoin, vault.CurrentInterestRate, periodDuration)
-	s.Require().NoError(err, "expected CalculateInterestEarned to succeed")
+	interestEarned := s.expectedSettledInterest(vault, principalCoin, periodDuration)
 	s.Require().True(interestEarned.IsPositive(), "expected interest earned to be positive for positive rate")
 
 	err = s.k.TestAccessor_reconcileVault(s.T(), s.ctx, vault)
@@ -2441,7 +2667,7 @@ func (s *TestSuite) TestKeeper_PerformVaultFeeTransfer_OversizedTVVDegradesToErr
 
 	err := s.k.PerformVaultFeeTransfer(s.ctx, vault)
 	s.Require().Error(err, "an oversized TVV must degrade to an error, not panic the BeginBlock fee hook")
-	s.Require().ErrorContains(err, "overflow", "error should originate from the CalculateAUMFee recover guard")
+	s.Require().ErrorContains(err, "overflow", "error should originate from the CalculateAUMFeeDec recover guard")
 }
 
 func (s *TestSuite) TestKeeper_PerformVaultFeeTransfer_OutstandingFeeAtIntegerCeilingIsCappedAtGrossTVV() {
@@ -3017,39 +3243,6 @@ func (s *TestSuite) TestKeeper_AccrualCalculations() {
 				amt, err := s.k.CalculateAccruedAUMFee(s.ctx, *vault, tc.assets)
 				s.Require().NoError(err, "accrued AUM fee calculation failed for case: %s", tc.name)
 				s.Require().Equal(tc.expected, amt, "AUM fee mismatch for case: %s", tc.name)
-			})
-		}
-	})
-
-	s.Run("CalculateAccruedAUMFeePayment", func() {
-		s.SetupTest()
-		vault := setup()
-
-		tests := []struct {
-			name     string
-			start    int64
-			expected sdk.Coin
-		}{
-			{
-				name:     "no fee period start, should return zero coin",
-				start:    0,
-				expected: sdk.NewInt64Coin(underlyingDenom, 0),
-			},
-			{
-				name:     "valid period, should return the fee in the underlying asset",
-				start:    pastTime.Unix(),
-				expected: sdk.NewInt64Coin(underlyingDenom, 246_575),
-			},
-		}
-
-		for _, tc := range tests {
-			s.Run(tc.name, func() {
-				vault.FeePeriodStart = tc.start
-				s.k.AuthKeeper.SetAccount(s.ctx, vault)
-
-				amt, err := s.k.CalculateAccruedAUMFeePayment(s.ctx, *vault, underlying.Amount)
-				s.Require().NoError(err, "accrued AUM fee payment calculation failed for case: %s", tc.name)
-				s.Require().Equal(tc.expected, amt, "accrued AUM fee payment coin mismatch for case: %s", tc.name)
 			})
 		}
 	})

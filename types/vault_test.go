@@ -953,6 +953,155 @@ func TestVaultAccount_GetNAVAuthority(t *testing.T) {
 	}
 }
 
+func TestVaultAccount_ValidateAccrualRemainders(t *testing.T) {
+	validAdmin := utils.TestAddress().Bech32
+	baseAcc := authtypes.NewBaseAccountWithAddress(sdk.MustAccAddressFromBech32(validAdmin))
+
+	validVaultWithRemainders := func(interestRemainder, feeRemainder string) types.VaultAccount {
+		return types.VaultAccount{
+			BaseAccount:         baseAcc,
+			Admin:               validAdmin,
+			TotalShares:         sdk.NewInt64Coin("validdenom", 0),
+			UnderlyingAsset:     "uusd",
+			PaymentDenom:        "uusd",
+			CurrentInterestRate: "0.05",
+			DesiredInterestRate: "0.05",
+			OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
+			InterestRemainder:   interestRemainder,
+			FeeRemainder:        feeRemainder,
+		}
+	}
+
+	tests := []struct {
+		name              string
+		interestRemainder string
+		feeRemainder      string
+		expectedErr       string
+	}{
+		{
+			name:              "empty remainders are the legacy zero and valid",
+			interestRemainder: "",
+			feeRemainder:      "",
+		},
+		{
+			name:              "explicit zero remainders are valid",
+			interestRemainder: "0.0",
+			feeRemainder:      "0.0",
+		},
+		{
+			name:              "sub-unit positive remainders are valid",
+			interestRemainder: "0.999999999999999999",
+			feeRemainder:      "0.999999999999999999",
+		},
+		{
+			name:              "negative interest remainder below one unit is valid, interest rates can be negative",
+			interestRemainder: "-0.4",
+			feeRemainder:      "0.0",
+		},
+		{
+			name:              "unparseable interest remainder is rejected",
+			interestRemainder: "not-a-decimal",
+			feeRemainder:      "0.0",
+			expectedErr:       "invalid interest remainder",
+		},
+		{
+			name:              "interest remainder of a whole unit is rejected",
+			interestRemainder: "1.0",
+			feeRemainder:      "0.0",
+			expectedErr:       "interest remainder magnitude must be less than one whole unit",
+		},
+		{
+			name:              "interest remainder of a negative whole unit is rejected",
+			interestRemainder: "-1.0",
+			feeRemainder:      "0.0",
+			expectedErr:       "interest remainder magnitude must be less than one whole unit",
+		},
+		{
+			name:              "unparseable fee remainder is rejected",
+			interestRemainder: "0.0",
+			feeRemainder:      "not-a-decimal",
+			expectedErr:       "invalid fee remainder",
+		},
+		{
+			name:              "negative fee remainder is rejected, fees only accrue upward",
+			interestRemainder: "0.0",
+			feeRemainder:      "-0.1",
+			expectedErr:       "fee remainder cannot be negative",
+		},
+		{
+			name:              "fee remainder of a whole unit is rejected",
+			interestRemainder: "0.0",
+			feeRemainder:      "1.0",
+			expectedErr:       "fee remainder must be less than one whole unit",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			vault := validVaultWithRemainders(tc.interestRemainder, tc.feeRemainder)
+			err := vault.Validate()
+			if tc.expectedErr == "" {
+				require.NoError(t, err, "vault with interest remainder %q and fee remainder %q should validate", tc.interestRemainder, tc.feeRemainder)
+			} else {
+				require.Error(t, err, "vault with interest remainder %q and fee remainder %q should fail validation", tc.interestRemainder, tc.feeRemainder)
+				require.Contains(t, err.Error(), tc.expectedErr, "validation error mismatch for case: %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestVaultAccount_AccrualRemainderDecs(t *testing.T) {
+	tests := []struct {
+		name        string
+		stored      string
+		expectedDec string
+		expectedErr string
+	}{
+		{
+			name:        "empty legacy value parses as zero",
+			stored:      "",
+			expectedDec: "0.0",
+		},
+		{
+			name:        "explicit decimal parses to its value",
+			stored:      "0.25",
+			expectedDec: "0.25",
+		},
+		{
+			name:        "negative decimal parses to its value",
+			stored:      "-0.75",
+			expectedDec: "-0.75",
+		},
+		{
+			name:        "unparseable value errors",
+			stored:      "not-a-decimal",
+			expectedErr: "failed to parse",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			vault := types.VaultAccount{InterestRemainder: tc.stored, FeeRemainder: tc.stored}
+
+			interestDec, err := vault.InterestRemainderDec()
+			feeDec, feeErr := vault.FeeRemainderDec()
+			if tc.expectedErr != "" {
+				require.Error(t, err, "InterestRemainderDec should error for stored value %q", tc.stored)
+				require.Contains(t, err.Error(), tc.expectedErr, "InterestRemainderDec error mismatch for stored value %q", tc.stored)
+				require.Error(t, feeErr, "FeeRemainderDec should error for stored value %q", tc.stored)
+				require.Contains(t, feeErr.Error(), tc.expectedErr, "FeeRemainderDec error mismatch for stored value %q", tc.stored)
+				return
+			}
+
+			expected := math.LegacyMustNewDecFromStr(tc.expectedDec)
+			require.NoError(t, err, "InterestRemainderDec should parse stored value %q", tc.stored)
+			require.True(t, expected.Equal(interestDec), "InterestRemainderDec mismatch for stored value %q: expected %s, got %s", tc.stored, expected, interestDec)
+			require.NoError(t, feeErr, "FeeRemainderDec should parse stored value %q", tc.stored)
+			require.True(t, expected.Equal(feeDec), "FeeRemainderDec mismatch for stored value %q: expected %s, got %s", tc.stored, expected, feeDec)
+		})
+	}
+}
+
 func TestVaultAccount_ValidateNAVAuthority(t *testing.T) {
 	admin, oracle, other, _ := makeNAVAuthorityFixtures()
 

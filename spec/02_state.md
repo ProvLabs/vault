@@ -27,6 +27,8 @@ Vaults are strictly **single-denom**: the **underlying asset** is the only accep
 - [Deterministic Vault Addressing](#deterministic-vault-addressing)
 - [Genesis Notes](#genesis-notes)
   - [State Migration (v1 → v2)](#state-migration-v1--v2)
+  - [State Migration (v2 → v3)](#state-migration-v2--v3)
+  - [State Migration (v3 → v4)](#state-migration-v3--v4)
 
 ---
 
@@ -43,6 +45,7 @@ Each vault is an `x/auth` account implementing `VaultAccountI`. The canonical re
 - **Bridging controls:** `bridge_address` (the sole authorized external address) and `bridge_enabled` (feature gate)
 - **Asset Management:** optional `asset_manager` address with delegated authority; it is also the sole authority for P2P settlement (`AcceptAsset`/`RejectAsset`).
 - **AUM Fee State:** `fee_period_start`, `fee_period_timeout`, and `outstanding_aum_fee` (denominated in the underlying asset).
+- **Accrual dust remainders:** `interest_remainder` and `fee_remainder`, decimal strings carrying the sub-unit fraction each settlement or collection could not pay as whole coin units. Every accrual folds the stored fraction in before truncating and persists the new one, making settled totals independent of reconcile frequency. The interest remainder can be negative (negative rates); both magnitudes stay below one whole unit, and validation enforces those bounds. An empty string is the legacy zero.
 - **NAV Authority:** optional `nav_authority` address authorized to mutate the vault's internal NAV table via `MsgUpdateVaultNAV` and `MsgRemoveVaultNAV`; the admin acts as NAV authority when unset.
 
 `VaultAccount` enforces invariants (e.g., valid denoms, `payment_denom` empty or equal to the underlying asset, rate bounds, etc.) and provides helpers like `IsAcceptedDenom` and `ValidateAcceptedDenom`, which accept only the underlying asset.
@@ -248,5 +251,9 @@ The module's consensus version 2→3 migration materializes every vault's total 
 Seeding is required rather than optional, and is the only chance a pre-v3 vault gets: no consensus path derives a missing entry, so an unseeded vault cannot be read, cannot be moved against, and reports as broken to the `total-value` invariant — and because `x/crisis` panics on a broken invariant, an invariant-enabled chain would halt. The migration is idempotent, since it recomputes from the same source on every run.
 
 It seeds from the vault lookup, resolving it through the same path the invariant uses, so the two cannot disagree about which vaults must have an entry. A vault it cannot value is logged and skipped: such a vault fails the invariant's own derivation too, so seeding could not have satisfied it, and aborting the upgrade over one bad vault would be worse than leaving the rest of the chain seeded. A lookup entry that resolves to no vault account is skipped by both for the same reason (see [Invariants](#invariants)).
+
+### State Migration (v3 → v4)
+
+The module's consensus version 3→4 migration normalizes the accrual dust remainders on every vault: `interest_remainder` and `fee_remainder` fields decoded as the legacy empty string become an explicit zero. Runtime code treats empty as zero regardless, so this is normalization rather than a behavior change; a vault the normalization cannot persist is logged and skipped rather than failing the upgrade. No funds move.
 
 ---

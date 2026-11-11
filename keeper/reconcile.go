@@ -258,6 +258,11 @@ func (k Keeper) publishShareNav(ctx sdk.Context, vault *types.VaultAccount) erro
 // negative interest but lacks sufficient liquidity in the UnderlyingAsset, the transfer is
 // capped at the available underlying balance, potentially resulting in a partial payment.
 //
+// The carried InterestRemainder is folded in before truncation and the new sub-unit
+// fraction is written back to the vault for the caller to persist, so the settled total is
+// independent of reconcile frequency. A negative reclaim capped by the principal balance
+// forgives only the unpaid whole units, and the sub-unit remainder is still carried.
+//
 // An EventVaultReconcile is emitted upon success. This method does not modify PeriodStart.
 func (k Keeper) PerformVaultInterestTransfer(ctx sdk.Context, vault *types.VaultAccount) error {
 	currentBlockTime := ctx.BlockTime().Unix()
@@ -277,10 +282,11 @@ func (k Keeper) PerformVaultInterestTransfer(ctx sdk.Context, vault *types.Vault
 	}
 	principalInTvv := sdk.NewCoin(denom, principalTvv)
 
-	interestEarned, err := interest.CalculateInterestEarned(principalInTvv, vault.CurrentInterestRate, periodDuration)
+	interestEarned, interestRemainder, err := k.accrueInterest(ctx, *vault, principalInTvv)
 	if err != nil {
-		return fmt.Errorf("failed to calculate interest: %w", err)
+		return fmt.Errorf("failed to accrue interest: %w", err)
 	}
+	vault.InterestRemainder = interestRemainder.String()
 
 	actualInterest := interestEarned
 
@@ -357,6 +363,10 @@ func (k Keeper) PerformVaultInterestTransfer(ctx sdk.Context, vault *types.Vault
 // required attribute) from failing reconciliation and bricking every vault operation. The
 // outstanding total is capped at the gross TVV, so an uncollectable fee's excess is forfeited.
 //
+// The carried FeeRemainder is folded in before truncation and the new sub-unit fraction is
+// written back to the vault for the caller to persist, so the collected total is independent
+// of reconcile frequency.
+//
 // An EventVaultFeeCollected is emitted upon success.
 func (k Keeper) PerformVaultFeeTransfer(ctx sdk.Context, vault *types.VaultAccount) error {
 	currentBlockTime := ctx.BlockTime().Unix()
@@ -369,10 +379,12 @@ func (k Keeper) PerformVaultFeeTransfer(ctx sdk.Context, vault *types.VaultAccou
 		return fmt.Errorf("failed to get TVV: %w", err)
 	}
 
-	newFeePayment, err := k.CalculateAccruedAUMFeePayment(ctx, *vault, tvv)
+	newFeeAmount, feeRemainder, err := k.accrueAUMFee(ctx, *vault, tvv)
 	if err != nil {
-		return fmt.Errorf("failed to calculate accrued AUM fee payment: %w", err)
+		return fmt.Errorf("failed to accrue AUM fee: %w", err)
 	}
+	vault.FeeRemainder = feeRemainder.String()
+	newFeePayment := sdk.NewCoin(vault.UnderlyingAsset, newFeeAmount)
 
 	carriedOutstanding := vault.OutstandingAumFee.Amount
 	if carriedOutstanding.IsZero() && newFeePayment.Amount.IsZero() {
@@ -477,7 +489,8 @@ func (k Keeper) sendAUMFee(ctx sdk.Context, vault *types.VaultAccount, recipient
 // interest payment/refund over the given duration based on current reserves and principal TVV.
 //
 // Interest is checked against vault reserves (positive interest) or principal
-// marker underlying balance (negative interest).
+// marker underlying balance (negative interest). The carried InterestRemainder is
+// folded in so the forecast settles the same whole units PerformVaultInterestTransfer will.
 //
 // It returns true only if interest checks pass.
 func (k Keeper) CanPayInterestDuration(ctx sdk.Context, vault *types.VaultAccount, duration int64) (bool, error) {
@@ -498,7 +511,7 @@ func (k Keeper) CanPayInterestDuration(ctx sdk.Context, vault *types.VaultAccoun
 	}
 
 	principalCoin := sdk.NewCoin(underlyingDenom, principalTvv)
-	interestEarned, err := interest.CalculateInterestEarned(principalCoin, vault.CurrentInterestRate, duration)
+	interestEarned, _, err := k.foldInterestOverDuration(*vault, principalCoin, duration)
 	if err != nil {
 		return false, fmt.Errorf("failed to calculate interest: %w", err)
 	}
@@ -534,42 +547,85 @@ func (k Keeper) UpdateInterestRates(ctx sdk.Context, vault *types.VaultAccount, 
 	return nil
 }
 
-// CalculateAccruedInterest calculates the interest that would have accrued for the vault
-// from its PeriodStart to the current block time, based on the provided principal.
-// It returns the interest amount (which can be negative) and does not mutate state.
-func (k Keeper) CalculateAccruedInterest(ctx sdk.Context, vault types.VaultAccount, principal sdk.Coin) (sdkmath.Int, error) {
+// accrueInterest computes the interest accrued on principal since PeriodStart, folds in the
+// carried InterestRemainder, and returns the whole units to settle plus the new remainder to
+// carry. It does not mutate state.
+func (k Keeper) accrueInterest(ctx sdk.Context, vault types.VaultAccount, principal sdk.Coin) (sdkmath.Int, sdkmath.LegacyDec, error) {
+	carried, err := vault.InterestRemainderDec()
+	if err != nil {
+		return sdkmath.Int{}, sdkmath.LegacyDec{}, fmt.Errorf("failed to parse interest remainder: %w", err)
+	}
 	if vault.CurrentInterestRate == "" || vault.PeriodStart == 0 {
-		return sdkmath.ZeroInt(), nil
+		return sdkmath.ZeroInt(), carried, nil
 	}
 	duration := ctx.BlockTime().Unix() - vault.PeriodStart
 	if duration <= 0 {
-		return sdkmath.ZeroInt(), nil
+		return sdkmath.ZeroInt(), carried, nil
 	}
-	return interest.CalculateInterestEarned(principal, vault.CurrentInterestRate, duration)
+	return k.foldInterestOverDuration(vault, principal, duration)
+}
+
+// foldInterestOverDuration computes the interest on principal at the vault's current rate over
+// duration, folds in the carried InterestRemainder, and returns the whole units plus the new
+// remainder. Settlement and the payability forecast both use it so they agree on the whole units.
+func (k Keeper) foldInterestOverDuration(vault types.VaultAccount, principal sdk.Coin, duration int64) (sdkmath.Int, sdkmath.LegacyDec, error) {
+	carried, err := vault.InterestRemainderDec()
+	if err != nil {
+		return sdkmath.Int{}, sdkmath.LegacyDec{}, fmt.Errorf("failed to parse interest remainder: %w", err)
+	}
+	interestDec, err := interest.CalculateInterestEarnedDec(principal, vault.CurrentInterestRate, duration)
+	if err != nil {
+		return sdkmath.Int{}, sdkmath.LegacyDec{}, fmt.Errorf("failed to calculate interest: %w", err)
+	}
+	whole, remainder := interest.FoldRemainder(interestDec, carried)
+	return whole, remainder, nil
+}
+
+// accrueAUMFee computes the AUM fee accrued on totalAssets since FeePeriodStart, folds in
+// the carried FeeRemainder, and returns the whole units to collect plus the new remainder to
+// carry. It does not mutate state.
+func (k Keeper) accrueAUMFee(ctx sdk.Context, vault types.VaultAccount, totalAssets sdkmath.Int) (sdkmath.Int, sdkmath.LegacyDec, error) {
+	carried, err := vault.FeeRemainderDec()
+	if err != nil {
+		return sdkmath.Int{}, sdkmath.LegacyDec{}, fmt.Errorf("failed to parse fee remainder: %w", err)
+	}
+	if vault.FeePeriodStart == 0 {
+		return sdkmath.ZeroInt(), carried, nil
+	}
+	duration := ctx.BlockTime().Unix() - vault.FeePeriodStart
+	if duration <= 0 {
+		return sdkmath.ZeroInt(), carried, nil
+	}
+	feeDec, err := interest.CalculateAUMFeeDec(totalAssets, vault.AumFeeBips, duration)
+	if err != nil {
+		return sdkmath.Int{}, sdkmath.LegacyDec{}, fmt.Errorf("failed to calculate AUM fee: %w", err)
+	}
+	whole, remainder := interest.FoldRemainder(feeDec, carried)
+	return whole, remainder, nil
+}
+
+// CalculateAccruedInterest calculates the interest that would have accrued for the vault
+// from its PeriodStart to the current block time, based on the provided principal.
+// It returns the interest amount (which can be negative) and does not mutate state.
+// The carried InterestRemainder is folded in before truncation.
+func (k Keeper) CalculateAccruedInterest(ctx sdk.Context, vault types.VaultAccount, principal sdk.Coin) (sdkmath.Int, error) {
+	accrued, _, err := k.accrueInterest(ctx, vault, principal)
+	if err != nil {
+		return sdkmath.Int{}, fmt.Errorf("failed to accrue interest: %w", err)
+	}
+	return accrued, nil
 }
 
 // CalculateAccruedAUMFee calculates the AUM fees that would have accrued for the vault
 // from its FeePeriodStart to the current block time, based on the provided total assets.
 // It returns the fee amount in the underlying asset and does not mutate state.
+// The carried FeeRemainder is folded in before truncation.
 func (k Keeper) CalculateAccruedAUMFee(ctx sdk.Context, vault types.VaultAccount, totalAssets sdkmath.Int) (sdkmath.Int, error) {
-	if vault.FeePeriodStart == 0 {
-		return sdkmath.ZeroInt(), nil
-	}
-	duration := ctx.BlockTime().Unix() - vault.FeePeriodStart
-	if duration <= 0 {
-		return sdkmath.ZeroInt(), nil
-	}
-	return interest.CalculateAUMFee(totalAssets, vault.AumFeeBips, duration)
-}
-
-// CalculateAccruedAUMFeePayment calculates the AUM fees that would have accrued for the vault
-// from its FeePeriodStart to the current block time, as a coin in the vault's underlying asset.
-func (k Keeper) CalculateAccruedAUMFeePayment(ctx sdk.Context, vault types.VaultAccount, totalAssets sdkmath.Int) (sdk.Coin, error) {
-	feeUnderlying, err := k.CalculateAccruedAUMFee(ctx, vault, totalAssets)
+	accrued, _, err := k.accrueAUMFee(ctx, vault, totalAssets)
 	if err != nil {
-		return sdk.Coin{}, fmt.Errorf("failed to calculate accrued AUM fee: %w", err)
+		return sdkmath.Int{}, fmt.Errorf("failed to accrue AUM fee: %w", err)
 	}
-	return sdk.NewCoin(vault.UnderlyingAsset, feeUnderlying), nil
+	return accrued, nil
 }
 
 // CalculateVaultTotalAssets returns the total value of the vault's assets, including the interest

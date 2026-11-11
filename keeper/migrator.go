@@ -49,3 +49,10 @@ func (m Migrator) Migrate2to3(ctx sdk.Context) error {
 	}
 	return nil
 }
+
+// Migrate3to4 advances the vault module from ConsensusVersion 3 to 4 by normalizing the
+// legacy empty accrual remainder fields on every VaultAccount to an explicit zero.
+func (m Migrator) Migrate3to4(ctx sdk.Context) error {
+	m.keeper.migrateAccrualRemainderDefaults(ctx)
+	return nil
+}

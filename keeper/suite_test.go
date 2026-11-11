@@ -25,6 +25,7 @@ import (
 	metadatatypes "github.com/provenance-io/provenance/x/metadata/types"
 	suite "github.com/stretchr/testify/suite"
 
+	"github.com/provlabs/vault/interest"
 	"github.com/provlabs/vault/keeper"
 	"github.com/provlabs/vault/simapp"
 	"github.com/provlabs/vault/simulation"
@@ -1467,6 +1468,59 @@ func (s *TestSuite) assertShareNavMirrorsNetTVV(vault *types.VaultAccount) {
 		"mirrored share NAV volume should equal the recorded share supply for vault %s", vault.GetAddress())
 }
 
+// accrualScenarioResult reports what a runSubUnitAccrualScenario run settled and the final
+// carried remainders.
+type accrualScenarioResult struct {
+	markerDelta       sdkmath.Int
+	vaultDelta        sdkmath.Int
+	collectorDelta    sdkmath.Int
+	interestRemainder string
+	feeRemainder      string
+}
+
+// runSubUnitAccrualScenario provisions a fresh vault with legacy empty remainders and
+// reconciles it windowCount times at windowSeconds intervals, returning the underlying-denom
+// balance deltas and final remainders. It resets the suite, so each call is an independent
+// scenario.
+func (s *TestSuite) runSubUnitAccrualScenario(interestRate string, aumFeeBips uint32, windowSeconds int64, windowCount int) accrualScenarioResult {
+	s.SetupTest()
+
+	shareDenom := "vaultshares"
+	underlying := sdk.NewInt64Coin("underlying", 100_000_000)
+	totalShares := sdk.NewInt64Coin(shareDenom, 1_000_000_000)
+	baseTime := time.Unix(1_700_000_000, 0)
+
+	vaultAddr, vault := s.setupReconcileVault(interestRate, baseTime.Unix(), false, underlying, shareDenom, totalShares, baseTime)
+	vault.AumFeeBips = aumFeeBips
+	vault.InterestRemainder = ""
+	vault.FeeRemainder = ""
+	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+
+	collectorAddr := s.EnsureTechFeeAccount()
+	markerAddr := markertypes.MustGetMarkerAddress(shareDenom)
+	startMarker := s.simApp.BankKeeper.GetBalance(s.ctx, markerAddr, underlying.Denom).Amount
+	startVault := s.simApp.BankKeeper.GetBalance(s.ctx, vaultAddr, underlying.Denom).Amount
+	startCollector := s.simApp.BankKeeper.GetBalance(s.ctx, collectorAddr, underlying.Denom).Amount
+
+	for i := 1; i <= windowCount; i++ {
+		s.ctx = s.ctx.WithBlockTime(baseTime.Add(time.Duration(int64(i)*windowSeconds) * time.Second))
+		v, err := s.k.GetVault(s.ctx, vaultAddr)
+		s.Require().NoError(err, "failed to get vault %s before reconcile window %d", vaultAddr, i)
+		s.Require().NoError(s.k.TestAccessor_reconcileVault(s.T(), s.ctx, v), "reconcile should succeed on window %d of %d", i, windowCount)
+	}
+
+	finalVault, err := s.k.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "failed to get vault %s after the final reconcile window", vaultAddr)
+
+	return accrualScenarioResult{
+		markerDelta:       s.simApp.BankKeeper.GetBalance(s.ctx, markerAddr, underlying.Denom).Amount.Sub(startMarker),
+		vaultDelta:        s.simApp.BankKeeper.GetBalance(s.ctx, vaultAddr, underlying.Denom).Amount.Sub(startVault),
+		collectorDelta:    s.simApp.BankKeeper.GetBalance(s.ctx, collectorAddr, underlying.Denom).Amount.Sub(startCollector),
+		interestRemainder: finalVault.InterestRemainder,
+		feeRemainder:      finalVault.FeeRemainder,
+	}
+}
+
 // setupReconcileVault initializes a vault with the provided parameters, including markers and funding.
 func (s *TestSuite) setupReconcileVault(interestRate string, periodStartSeconds int64, paused bool, underlying sdk.Coin, shareDenom string, totalShares sdk.Coin, testBlockTime time.Time) (sdk.AccAddress, *types.VaultAccount) {
 	s.requireAddFinalizeAndActivateMarker(underlying, s.adminAddr)
@@ -1696,4 +1750,15 @@ func (s *TestSuite) findLastEventVaultPaused() *types.EventVaultPaused {
 		return paused
 	}
 	return nil
+}
+
+// expectedSettledInterest folds the vault's carried InterestRemainder into the interest accrued on
+// principal over periodDuration, giving the whole units a reconcile settles.
+func (s *TestSuite) expectedSettledInterest(vault *types.VaultAccount, principal sdk.Coin, periodDuration int64) sdkmath.Int {
+	interestDec, err := interest.CalculateInterestEarnedDec(principal, vault.CurrentInterestRate, periodDuration)
+	s.Require().NoError(err, "failed to calculate decimal interest for vault %s", vault.Address)
+	carried, err := vault.InterestRemainderDec()
+	s.Require().NoError(err, "failed to parse interest remainder %q for vault %s", vault.InterestRemainder, vault.Address)
+	whole, _ := interest.FoldRemainder(interestDec, carried)
+	return whole
 }

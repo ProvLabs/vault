@@ -132,6 +132,8 @@ func NewVaultAccount(baseAcc *authtypes.BaseAccount, admin, shareDenom, underlyi
 		BridgeEnabled:          false,
 		BridgeAddress:          "",
 		OutstandingAumFee:      sdk.NewCoin(underlyingAsset, sdkmath.ZeroInt()),
+		InterestRemainder:      sdkmath.LegacyZeroDec().String(),
+		FeeRemainder:           sdkmath.LegacyZeroDec().String(),
 		AumFeeBips:             aumFeeBips,
 		MinSwapInValue:         minSwapInValue,
 		MinSwapOutValue:        minSwapOutValue,
@@ -322,6 +324,25 @@ func (v VaultAccount) Validate() error {
 		return fmt.Errorf("outstanding AUM fee denom %s does not match underlying asset %s", v.OutstandingAumFee.Denom, v.UnderlyingAsset)
 	}
 
+	interestRemainder, interestRemErr := v.InterestRemainderDec()
+	if interestRemErr != nil {
+		return fmt.Errorf("invalid interest remainder: %w", interestRemErr)
+	}
+	if !interestRemainder.Abs().LT(sdkmath.LegacyOneDec()) {
+		return fmt.Errorf("interest remainder magnitude must be less than one whole unit: %s", v.InterestRemainder)
+	}
+
+	feeRemainder, feeRemErr := v.FeeRemainderDec()
+	if feeRemErr != nil {
+		return fmt.Errorf("invalid fee remainder: %w", feeRemErr)
+	}
+	if feeRemainder.IsNegative() {
+		return fmt.Errorf("fee remainder cannot be negative: %s", v.FeeRemainder)
+	}
+	if !feeRemainder.LT(sdkmath.LegacyOneDec()) {
+		return fmt.Errorf("fee remainder must be less than one whole unit: %s", v.FeeRemainder)
+	}
+
 	if err := ValidateSwapLimits(v.MinSwapInValue, v.MaxSwapInValue); err != nil {
 		return fmt.Errorf("failed to validate swap-in limits: %w", err)
 	}
@@ -331,6 +352,31 @@ func (v VaultAccount) Validate() error {
 	}
 
 	return nil
+}
+
+// parseAccrualRemainder parses a persisted remainder string, treating empty as zero so
+// vaults persisted before the remainder fields existed keep loading.
+func parseAccrualRemainder(remainder string) (sdkmath.LegacyDec, error) {
+	if remainder == "" {
+		return sdkmath.LegacyZeroDec(), nil
+	}
+	dec, err := sdkmath.LegacyNewDecFromStr(remainder)
+	if err != nil {
+		return sdkmath.LegacyDec{}, fmt.Errorf("failed to parse accrual remainder %q: %w", remainder, err)
+	}
+	return dec, nil
+}
+
+// InterestRemainderDec returns the carried sub-unit interest remainder as a decimal,
+// treating the empty legacy value as zero.
+func (v VaultAccount) InterestRemainderDec() (sdkmath.LegacyDec, error) {
+	return parseAccrualRemainder(v.InterestRemainder)
+}
+
+// FeeRemainderDec returns the carried sub-unit AUM fee remainder as a decimal, treating
+// the empty legacy value as zero.
+func (v VaultAccount) FeeRemainderDec() (sdkmath.LegacyDec, error) {
+	return parseAccrualRemainder(v.FeeRemainder)
 }
 
 // InterestEnabled returns true if the vault is currently configured to use interest.

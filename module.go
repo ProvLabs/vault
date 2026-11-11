@@ -42,10 +42,14 @@ import (
 // requires to be present, so it has to be seeded at upgrade time rather than left
 // to the lazy repair in GetTVV.
 //
+// Bumped from 3 to 4 to accompany Migrator.Migrate3to4, which normalizes the
+// legacy empty InterestRemainder and FeeRemainder fields on every VaultAccount
+// to an explicit zero for the accrual dust carry.
+//
 // A handler per step is registered in RegisterServices so the SDK module manager
 // can drive the migrations via RunMigrations when an upstream upgrade handler
 // advances the chain.
-const ConsensusVersion = 3
+const ConsensusVersion = 4
 
 var (
 	_ module.AppModuleBasic      = AppModule{}
@@ -173,6 +177,9 @@ func (m AppModule) RegisterServices(cfg module.Configurator) {
 	}
 	if err := cfg.RegisterMigration(types.ModuleName, 2, migrator.Migrate2to3); err != nil {
 		panic(fmt.Sprintf("failed to register %s v2->v3 migration: %v", types.ModuleName, err))
+	}
+	if err := cfg.RegisterMigration(types.ModuleName, 3, migrator.Migrate3to4); err != nil {
+		panic(fmt.Sprintf("failed to register %s v3->v4 migration: %v", types.ModuleName, err))
 	}
 }
 

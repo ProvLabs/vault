@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCalculateInterestEarned(t *testing.T) {
+func TestCalculateInterestEarnedDecWholeUnits(t *testing.T) {
 	denom := "uatom"
 	baseCoin := func(amt int64) sdk.Coin {
 		return sdk.NewCoin(denom, sdkmath.NewInt(amt))
@@ -115,7 +115,7 @@ func TestCalculateInterestEarned(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			interestAmt, err := interest.CalculateInterestEarned(tc.principal, tc.rate, tc.periodSeconds)
+			interestDec, err := interest.CalculateInterestEarnedDec(tc.principal, tc.rate, tc.periodSeconds)
 
 			if tc.expectedErrorMsg != "" {
 				require.Errorf(t, err, "test case %q: expected error but got none", tc.name)
@@ -124,6 +124,7 @@ func TestCalculateInterestEarned(t *testing.T) {
 			}
 
 			require.NoErrorf(t, err, "test case %q: unexpected error", tc.name)
+			interestAmt := interestDec.TruncateInt()
 			require.Truef(t, tc.expectedInterest.Equal(interestAmt), "test case %q: interest amount doesn't match; expected %s, got %s", tc.name, tc.expectedInterest.String(), interestAmt.String())
 		})
 	}
@@ -148,15 +149,15 @@ func TestCalculateInterestEarnedNeverReclaimsMoreThanPrincipal(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			interestAmt, err := interest.CalculateInterestEarned(principal, tc.rate, tc.periodSeconds)
+			interestDec, err := interest.CalculateInterestEarnedDec(principal, tc.rate, tc.periodSeconds)
 			require.NoErrorf(t, err, "test case %q: unexpected error for rate=%s over %d seconds", tc.name, tc.rate, tc.periodSeconds)
-			require.Truef(t, interestAmt.IsNegative(), "test case %q: a negative rate must produce negative interest, got %s", tc.name, interestAmt)
-			require.Truef(t, interestAmt.Abs().LTE(principal.Amount), "test case %q: reclaim %s exceeds the %s principal, implying more than 100%% of the vault's underlying", tc.name, interestAmt.Abs(), principal.Amount)
+			require.Truef(t, interestDec.IsNegative(), "test case %q: a negative rate must produce negative interest, got %s", tc.name, interestDec)
+			require.Truef(t, interestDec.Abs().LTE(sdkmath.LegacyNewDecFromInt(principal.Amount)), "test case %q: reclaim %s exceeds the %s principal, implying more than 100%% of the vault's underlying", tc.name, interestDec.Abs(), principal.Amount)
 		})
 	}
 }
 
-func TestCalculateAUMFee(t *testing.T) {
+func TestCalculateAUMFeeDecWholeUnits(t *testing.T) {
 	tests := []struct {
 		name                string
 		aum                 sdkmath.Int
@@ -237,15 +238,247 @@ func TestCalculateAUMFee(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			fee, err := interest.CalculateAUMFee(tc.aum, tc.bips, tc.duration)
+			feeDec, err := interest.CalculateAUMFeeDec(tc.aum, tc.bips, tc.duration)
 			if tc.expectErr {
 				require.Errorf(t, err, "test case %q: expected an error but got none", tc.name)
 				require.Containsf(t, err.Error(), tc.expectedErrContains, "test case %q: error %q should contain %q", tc.name, err, tc.expectedErrContains)
-				require.Truef(t, fee.IsNil(), "test case %q: fee should be the zero-value sdkmath.Int on error, got %s", tc.name, fee)
+				require.Truef(t, feeDec.IsNil(), "test case %q: fee should be the zero-value LegacyDec on error, got %s", tc.name, feeDec)
 			} else {
 				require.NoErrorf(t, err, "test case %q: unexpected error during AUM fee calculation", tc.name)
+				fee := feeDec.TruncateInt()
 				require.Truef(t, tc.expectedFee.Equal(fee), "test case %q: fee amount mismatch; expected %s, got %s", tc.name, tc.expectedFee, fee)
 			}
+		})
+	}
+}
+
+func TestCalculateInterestEarnedDec(t *testing.T) {
+	denom := "uatom"
+	baseCoin := func(amt int64) sdk.Coin {
+		return sdk.NewCoin(denom, sdkmath.NewInt(amt))
+	}
+
+	tests := []struct {
+		name                string
+		principal           sdk.Coin
+		rate                string
+		periodSeconds       int64
+		expectSubUnit       bool
+		expectedWhole       sdkmath.Int
+		expectedErrContains string
+	}{
+		{
+			name:          "1 year at 5% APR carries the fraction above its whole units",
+			principal:     baseCoin(100_000_000),
+			rate:          "0.05",
+			periodSeconds: interest.SecondsPerYear,
+			expectedWhole: sdkmath.NewInt(5_127_109),
+		},
+		{
+			name:          "1 year at -5% APR carries a negative fraction below its whole units",
+			principal:     baseCoin(100_000_000),
+			rate:          "-0.05",
+			periodSeconds: interest.SecondsPerYear,
+			expectedWhole: sdkmath.NewInt(-4_877_057),
+		},
+		{
+			name:          "small principal over a short window keeps a sub-unit accrual that truncates to zero",
+			principal:     baseCoin(100),
+			rate:          "0.05",
+			periodSeconds: interest.SecondsPerHour,
+			expectSubUnit: true,
+			expectedWhole: sdkmath.ZeroInt(),
+		},
+		{
+			name:                "invalid rate errors",
+			principal:           baseCoin(100_000_000),
+			rate:                "not-a-rate",
+			periodSeconds:       interest.SecondsPerYear,
+			expectedErrContains: "invalid rate string",
+		},
+		{
+			name:                "non-positive period errors",
+			principal:           baseCoin(100_000_000),
+			rate:                "0.05",
+			periodSeconds:       0,
+			expectedErrContains: "periodSeconds must be positive",
+		},
+		{
+			name:                "overflowing rate is recovered as an error",
+			principal:           baseCoin(100_000_000),
+			rate:                "10000000000000000000000000000000000",
+			periodSeconds:       interest.SecondsPerYear,
+			expectedErrContains: "overflow",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			interestDec, err := interest.CalculateInterestEarnedDec(tc.principal, tc.rate, tc.periodSeconds)
+			if tc.expectedErrContains != "" {
+				require.Errorf(t, err, "test case %q: expected an error but got none", tc.name)
+				require.Containsf(t, err.Error(), tc.expectedErrContains, "test case %q: error %q should contain %q", tc.name, err, tc.expectedErrContains)
+				return
+			}
+			require.NoErrorf(t, err, "test case %q: unexpected error during decimal interest calculation", tc.name)
+
+			require.Truef(t, tc.expectedWhole.Equal(interestDec.TruncateInt()),
+				"test case %q: decimal interest %s should truncate to %s whole units", tc.name, interestDec, tc.expectedWhole)
+
+			if tc.expectSubUnit {
+				require.Truef(t, interestDec.IsPositive(), "test case %q: sub-unit accrual should be a positive decimal, got %s", tc.name, interestDec)
+				require.Truef(t, interestDec.LT(sdkmath.LegacyOneDec()), "test case %q: sub-unit accrual should be below one whole unit, got %s", tc.name, interestDec)
+			}
+		})
+	}
+}
+
+func TestCalculateAUMFeeDec(t *testing.T) {
+	tests := []struct {
+		name                string
+		aum                 sdkmath.Int
+		bips                uint32
+		duration            int64
+		expectSubUnit       bool
+		expectedWhole       sdkmath.Int
+		expectedErrContains string
+	}{
+		{
+			name:          "1 year at 15 bps on one million is exactly 1500 units",
+			aum:           sdkmath.NewInt(1_000_000),
+			bips:          15,
+			duration:      interest.SecondsPerYear,
+			expectedWhole: sdkmath.NewInt(1_500),
+		},
+		{
+			name:          "zero bips is a zero decimal",
+			aum:           sdkmath.NewInt(1_000_000),
+			bips:          0,
+			duration:      interest.SecondsPerYear,
+			expectedWhole: sdkmath.ZeroInt(),
+		},
+		{
+			name:          "small AUM over a short window keeps a sub-unit fee that truncates to zero",
+			aum:           sdkmath.NewInt(1_000_000),
+			bips:          15,
+			duration:      interest.SecondsPerHour,
+			expectSubUnit: true,
+			expectedWhole: sdkmath.ZeroInt(),
+		},
+		{
+			name:                "negative duration errors",
+			aum:                 sdkmath.NewInt(1_000_000),
+			bips:                15,
+			duration:            -1,
+			expectedErrContains: "duration cannot be negative",
+		},
+		{
+			name:                "negative aum errors",
+			aum:                 sdkmath.NewInt(-1_000_000),
+			bips:                15,
+			duration:            interest.SecondsPerYear,
+			expectedErrContains: "aum cannot be negative",
+		},
+		{
+			name:                "max AUM over a single second overflows the decimal multiply",
+			aum:                 sdkmath.NewIntFromBigInt(new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))),
+			bips:                10_000,
+			duration:            2,
+			expectedErrContains: "overflow",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			feeDec, err := interest.CalculateAUMFeeDec(tc.aum, tc.bips, tc.duration)
+			if tc.expectedErrContains != "" {
+				require.Errorf(t, err, "test case %q: expected an error but got none", tc.name)
+				require.Containsf(t, err.Error(), tc.expectedErrContains, "test case %q: error %q should contain %q", tc.name, err, tc.expectedErrContains)
+				return
+			}
+			require.NoErrorf(t, err, "test case %q: unexpected error during decimal AUM fee calculation", tc.name)
+
+			require.Truef(t, tc.expectedWhole.Equal(feeDec.TruncateInt()),
+				"test case %q: decimal fee %s should truncate to %s whole units", tc.name, feeDec, tc.expectedWhole)
+
+			if tc.expectSubUnit {
+				require.Truef(t, feeDec.IsPositive(), "test case %q: sub-unit fee should be a positive decimal, got %s", tc.name, feeDec)
+				require.Truef(t, feeDec.LT(sdkmath.LegacyOneDec()), "test case %q: sub-unit fee should be below one whole unit, got %s", tc.name, feeDec)
+			}
+		})
+	}
+}
+
+func TestFoldRemainder(t *testing.T) {
+	dec := func(s string) sdkmath.LegacyDec { return sdkmath.LegacyMustNewDecFromStr(s) }
+
+	tests := []struct {
+		name              string
+		accrued           sdkmath.LegacyDec
+		carried           sdkmath.LegacyDec
+		expectedWhole     sdkmath.Int
+		expectedRemainder sdkmath.LegacyDec
+	}{
+		{
+			name:              "sub-unit accrual and carry stay below one unit, nothing settles",
+			accrued:           dec("0.4"),
+			carried:           dec("0.3"),
+			expectedWhole:     sdkmath.ZeroInt(),
+			expectedRemainder: dec("0.7"),
+		},
+		{
+			name:              "carry pushes the combined accrual across a whole unit",
+			accrued:           dec("0.7"),
+			carried:           dec("0.5"),
+			expectedWhole:     sdkmath.OneInt(),
+			expectedRemainder: dec("0.2"),
+		},
+		{
+			name:              "multi-unit accrual settles the whole part and carries the fraction",
+			accrued:           dec("5.7"),
+			carried:           sdkmath.LegacyZeroDec(),
+			expectedWhole:     sdkmath.NewInt(5),
+			expectedRemainder: dec("0.7"),
+		},
+		{
+			name:              "negative accrual and carry settle toward zero and carry a negative fraction",
+			accrued:           dec("-0.7"),
+			carried:           dec("-0.5"),
+			expectedWhole:     sdkmath.NewInt(-1),
+			expectedRemainder: dec("-0.2"),
+		},
+		{
+			name:              "positive accrual against a larger negative carry nets a negative fraction",
+			accrued:           dec("0.5"),
+			carried:           dec("-0.7"),
+			expectedWhole:     sdkmath.ZeroInt(),
+			expectedRemainder: dec("-0.2"),
+		},
+		{
+			name:              "exact whole accrual leaves no remainder",
+			accrued:           dec("2.0"),
+			carried:           sdkmath.LegacyZeroDec(),
+			expectedWhole:     sdkmath.NewInt(2),
+			expectedRemainder: sdkmath.LegacyZeroDec(),
+		},
+		{
+			name:              "zero accrual and zero carry settle nothing",
+			accrued:           sdkmath.LegacyZeroDec(),
+			carried:           sdkmath.LegacyZeroDec(),
+			expectedWhole:     sdkmath.ZeroInt(),
+			expectedRemainder: sdkmath.LegacyZeroDec(),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			whole, remainder := interest.FoldRemainder(tc.accrued, tc.carried)
+			require.Truef(t, tc.expectedWhole.Equal(whole),
+				"test case %q: whole units mismatch; expected %s, got %s", tc.name, tc.expectedWhole, whole)
+			require.Truef(t, tc.expectedRemainder.Equal(remainder),
+				"test case %q: remainder mismatch; expected %s, got %s", tc.name, tc.expectedRemainder, remainder)
+			require.Truef(t, remainder.Abs().LT(sdkmath.LegacyOneDec()),
+				"test case %q: remainder magnitude must stay below one whole unit, got %s", tc.name, remainder)
 		})
 	}
 }
@@ -265,9 +498,9 @@ func TestExpDecInterestDrift(t *testing.T) {
 			for _, duration := range durations {
 				principal := sdk.NewCoin("test", sdkmath.NewInt(principalAmt))
 
-				earned, err := interest.CalculateInterestEarned(principal, rate, duration)
-				require.NoErrorf(t, err, "CalculateInterestEarned failed for rate=%s, principal=%d, duration=%d", rate, principalAmt, duration)
-				sdkInterest := earned.Int64()
+				earned, err := interest.CalculateInterestEarnedDec(principal, rate, duration)
+				require.NoErrorf(t, err, "CalculateInterestEarnedDec failed for rate=%s, principal=%d, duration=%d", rate, principalAmt, duration)
+				sdkInterest := earned.TruncateInt().Int64()
 
 				tYears := float64(duration) / float64(annualSeconds)
 				expected := float64(principalAmt) * (math.Exp(rateF*tYears) - 1)

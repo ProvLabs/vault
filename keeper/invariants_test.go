@@ -1,12 +1,11 @@
 package keeper_test
 
 import (
+	sdkmath "cosmossdk.io/math"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+
 	"github.com/provlabs/vault/keeper"
 	"github.com/provlabs/vault/types"
-
-	sdkmath "cosmossdk.io/math"
-
-	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
 func (s *TestSuite) TestTotalValueInvariant() {

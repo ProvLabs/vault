@@ -12,6 +12,7 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	vestingexported "github.com/cosmos/cosmos-sdk/x/auth/vesting/exported"
 
 	markertypes "github.com/provenance-io/provenance/x/marker/types"
 )
@@ -33,6 +34,7 @@ type VaultAttributer interface {
 	GetMinSwapOutValue() string
 	GetMaxSwapInValue() string
 	GetMaxSwapOutValue() string
+	GetAuthority() string
 }
 
 // CreateVault creates a new vault and its corresponding share marker atomically.
@@ -40,8 +42,10 @@ type VaultAttributer interface {
 // The process involves:
 //  1. Creating and persisting a new VaultAccount and its lookup entries.
 //  2. Initializing the fee timeout queue for the new vault.
-//  3. Creating, finalizing, and activating a restricted marker for the vault's shares.
-//  4. Performing a pre-flight check against the principal path by calling
+//  3. Creating, finalizing, and activating a restricted marker for the vault's shares, or
+//     adopting a Proposed share marker the signer administers.
+//  4. Moving every balance already at the principal marker address into the vault account.
+//  5. Performing a pre-flight check against the principal path by calling
 //     SendRestrictionFn with vault.PrincipalMarkerAddress() to ensure the fee
 //     collection address is permissioned to receive the underlying asset.
 //
@@ -75,8 +79,13 @@ func (k *Keeper) CreateVault(ctx sdk.Context, attributes VaultAttributer) (*type
 		return nil, fmt.Errorf("failed to create vault account: %w", err)
 	}
 
-	if _, err = k.createVaultMarker(cacheCtx, vault.GetAddress(), vault.TotalShares.Denom); err != nil {
+	adopted, err := k.createVaultMarker(cacheCtx, vault.GetAddress(), vault.TotalShares.Denom, attributes.GetAuthority())
+	if err != nil {
 		return nil, fmt.Errorf("failed to create vault marker: %w", err)
+	}
+
+	if err = k.movePreexistingBalancesToVault(cacheCtx, vault); err != nil {
+		return nil, fmt.Errorf("failed to move preexisting balances to vault: %w", err)
 	}
 
 	if err = k.InitTotalValue(cacheCtx, vault); err != nil {
@@ -100,6 +109,9 @@ func (k *Keeper) CreateVault(ctx sdk.Context, attributes VaultAttributer) (*type
 	}
 
 	write()
+	if adopted {
+		k.emitEvent(ctx, types.NewEventShareMarkerAdopted(vault, attributes.GetAuthority()))
+	}
 	k.emitEvent(ctx, types.NewEventVaultCreated(vault))
 	return vault, nil
 }
@@ -141,8 +153,51 @@ func (k Keeper) availableBridgeMintCapacity(ctx sdk.Context, vault *types.VaultA
 	return available, nil
 }
 
+// vaultBaseAccount returns a new BaseAccount at vaultAddr, or the unused account already there with its account number.
+func (k *Keeper) vaultBaseAccount(ctx sdk.Context, vaultAddr sdk.AccAddress) (*authtypes.BaseAccount, error) {
+	existing := k.AuthKeeper.GetAccount(ctx, vaultAddr)
+	if existing == nil {
+		baseAccount, ok := k.AuthKeeper.NewAccount(ctx, authtypes.NewBaseAccountWithAddress(vaultAddr)).(*authtypes.BaseAccount)
+		if !ok {
+			return nil, fmt.Errorf("new account at %s is not a base account", vaultAddr.String())
+		}
+		return baseAccount, nil
+	}
+
+	if _, ok := existing.(types.VaultAccountI); ok {
+		return nil, fmt.Errorf("vault address already exists for %s", vaultAddr.String())
+	}
+	baseAccount, ok := unusedBaseAccount(existing)
+	if !ok {
+		return nil, fmt.Errorf("account at %s already exists and is not an unused base or vesting account", vaultAddr.String())
+	}
+	return baseAccount, nil
+}
+
+// unusedBaseAccount returns a BaseAccount with account's address and number when account is a
+// BaseAccount or SDK vesting account that has never signed and holds no delegations.
+//
+// A bank send or a vesting account message creates such an account without its owner's consent, so it
+// must not block vault creation. Replacing a vesting account unlocks coins only an outside account sent.
+func unusedBaseAccount(account sdk.AccountI) (*authtypes.BaseAccount, bool) {
+	if account.GetSequence() != 0 || account.GetPubKey() != nil {
+		return nil, false
+	}
+
+	switch acct := account.(type) {
+	case *authtypes.BaseAccount:
+		return acct, true
+	case vestingexported.VestingAccount:
+		if !acct.GetDelegatedFree().IsZero() || !acct.GetDelegatedVesting().IsZero() {
+			return nil, false
+		}
+		return authtypes.NewBaseAccount(account.GetAddress(), nil, account.GetAccountNumber(), 0), true
+	default:
+		return nil, false
+	}
+}
+
 // createVaultAccount creates and stores a new vault account and initializes its fee tracking.
-// It verifies that the vault address is available and not already associated with another account.
 func (k *Keeper) createVaultAccount(ctx sdk.Context, admin, shareDenom, underlyingAsset string, withdrawalDelay uint64, minSwapIn, minSwapOut, maxSwapIn, maxSwapOut string) (*types.VaultAccount, error) {
 	vaultAddr := types.GetVaultAddress(shareDenom)
 
@@ -151,8 +206,13 @@ func (k *Keeper) createVaultAccount(ctx sdk.Context, admin, shareDenom, underlyi
 		params = types.DefaultParams()
 	}
 
+	baseAccount, err := k.vaultBaseAccount(ctx, vaultAddr)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get vault base account: %w", err)
+	}
+
 	vault := types.NewVaultAccount(
-		authtypes.NewBaseAccountWithAddress(vaultAddr),
+		baseAccount,
 		admin,
 		shareDenom,
 		underlyingAsset,
@@ -167,20 +227,11 @@ func (k *Keeper) createVaultAccount(ctx sdk.Context, admin, shareDenom, underlyi
 	if err := vault.Validate(); err != nil {
 		return nil, fmt.Errorf("failed to validate vault account: %w", err)
 	}
+	k.AuthKeeper.SetAccount(ctx, vault)
 
 	if err := k.SetVaultLookup(ctx, vault); err != nil {
 		return nil, fmt.Errorf("failed to store new vault: %w", err)
 	}
-
-	vaultAcc := k.AuthKeeper.GetAccount(ctx, vault.GetAddress())
-	if vaultAcc != nil {
-		if _, ok := vaultAcc.(types.VaultAccountI); ok {
-			return nil, fmt.Errorf("vault address already exists for %s", vaultAddr.String())
-		}
-		return nil, fmt.Errorf("account at %s already exists and is not a vault account", vaultAddr.String())
-	}
-	vaultAcc = k.AuthKeeper.NewAccount(ctx, vault).(types.VaultAccountI)
-	k.AuthKeeper.SetAccount(ctx, vaultAcc)
 
 	if err := k.SafeEnqueueFeeTimeout(ctx, vault); err != nil {
 		return nil, fmt.Errorf("failed to enqueue initial fee timeout: %w", err)
@@ -189,20 +240,97 @@ func (k *Keeper) createVaultAccount(ctx sdk.Context, admin, shareDenom, underlyi
 	return vault, nil
 }
 
-// createVaultMarker creates, finalizes, and activates the deposit-protected marker for the vault's share denomination.
-func (k *Keeper) createVaultMarker(ctx sdk.Context, markerManager sdk.AccAddress, shareDenom string) (*markertypes.MarkerAccount, error) {
+// createVaultMarker creates, finalizes, and activates the deposit-protected marker for the vault's
+// share denomination, or adopts an existing one through adoptShareMarker and reports that it did.
+func (k *Keeper) createVaultMarker(ctx sdk.Context, markerManager sdk.AccAddress, shareDenom, signer string) (bool, error) {
+	shareMarker, err := newVaultShareMarker(markerManager, shareDenom)
+	if err != nil {
+		return false, fmt.Errorf("failed to build vault share marker for %q: %w", shareDenom, err)
+	}
+
+	if !k.MarkerKeeper.IsMarkerAccount(ctx, shareMarker.GetAddress()) {
+		if err = k.MarkerKeeper.AddFinalizeAndActivateMarker(ctx, shareMarker); err != nil {
+			return false, fmt.Errorf("failed to create and activate vault share marker: %w", err)
+		}
+		return false, nil
+	}
+
+	existing, err := k.MarkerKeeper.GetMarker(ctx, shareMarker.GetAddress())
+	if err != nil {
+		return false, fmt.Errorf("failed to get existing share marker for %q: %w", shareDenom, err)
+	}
+	if err = k.adoptShareMarker(ctx, existing, shareMarker, signer); err != nil {
+		return false, fmt.Errorf("failed to adopt existing share marker for %q: %w", shareDenom, err)
+	}
+	return true, nil
+}
+
+// movePreexistingBalancesToVault moves every balance already at the vault's principal marker address
+// into the vault account, so coins sent there before creation never back the vault's shares.
+//
+// Underlying becomes interest reserves and other denoms sit unused. Creation cost grows with the
+// number of denoms an outside account sent to the address.
+func (k *Keeper) movePreexistingBalancesToVault(ctx sdk.Context, vault *types.VaultAccount) error {
+	preexisting := k.BankKeeper.GetAllBalances(ctx, vault.PrincipalMarkerAddress())
+	if preexisting.IsZero() {
+		return nil
+	}
+	if err := k.BankKeeper.SendCoins(markertypes.WithBypass(ctx), vault.PrincipalMarkerAddress(), vault.GetAddress(), preexisting); err != nil {
+		return fmt.Errorf("failed to move %s from the principal of vault %s: %w", preexisting, vault.Address, err)
+	}
+	return nil
+}
+
+// adoptShareMarker replaces existing, a Proposed share marker that requires deposit access and that
+// signer holds admin access on, with
+// shareMarker at the same account number, then finalizes and activates it.
+//
+// The creator's grants, settings, net asset values, send deny entries, and account data are dropped.
+func (k *Keeper) adoptShareMarker(ctx sdk.Context, existing markertypes.MarkerAccountI, shareMarker *markertypes.MarkerAccount, signer string) error {
+	if existing.GetStatus() != markertypes.StatusProposed {
+		return fmt.Errorf("a marker with the share denomination %q already exists with status %s", existing.GetDenom(), existing.GetStatus())
+	}
+	if !existing.RequiresDepositAccess() {
+		return fmt.Errorf("proposed share marker %q does not require deposit access", existing.GetDenom())
+	}
+	signerAddr, err := sdk.AccAddressFromBech32(signer)
+	if err != nil {
+		return fmt.Errorf("failed to parse vault creation signer %q: %w", signer, err)
+	}
+	if !existing.AddressHasAccess(signerAddr, markertypes.Access_Admin) {
+		return fmt.Errorf("signer %s does not have admin access on proposed share marker %q", signer, existing.GetDenom())
+	}
+	if err = shareMarker.SetAccountNumber(existing.GetAccountNumber()); err != nil {
+		return fmt.Errorf("failed to set share marker account number: %w", err)
+	}
+	k.MarkerKeeper.RemoveNetAssetValues(ctx, existing.GetAddress())
+	k.MarkerKeeper.ClearSendDeny(ctx, existing.GetAddress())
+	if err = k.AttrKeeper.SetAccountData(ctx, existing.GetAddress().String(), ""); err != nil {
+		return fmt.Errorf("failed to clear share marker account data: %w", err)
+	}
+	if err = k.MarkerKeeper.SetMarker(ctx, shareMarker); err != nil {
+		return fmt.Errorf("failed to replace share marker: %w", err)
+	}
+
+	if err = k.MarkerKeeper.FinalizeMarker(ctx, shareMarker.GetManager(), shareMarker.GetDenom()); err != nil {
+		return fmt.Errorf("failed to finalize adopted share marker: %w", err)
+	}
+	if err = k.MarkerKeeper.ActivateMarker(ctx, shareMarker.GetManager(), shareMarker.GetDenom()); err != nil {
+		return fmt.Errorf("failed to activate adopted share marker: %w", err)
+	}
+	return nil
+}
+
+// newVaultShareMarker builds the Proposed, deposit-protected share marker managed by the vault,
+// with mint, burn, withdraw, and deposit access granted to the vault only.
+func newVaultShareMarker(markerManager sdk.AccAddress, shareDenom string) (*markertypes.MarkerAccount, error) {
 	vaultShareMarkerAddress, err := markertypes.MarkerAddress(shareDenom)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get vault share marker address: %w", err)
 	}
 
-	if found := k.MarkerKeeper.IsMarkerAccount(ctx, vaultShareMarkerAddress); found {
-		return nil, fmt.Errorf("a marker with the share denomination %q already exists", shareDenom)
-	}
-
-	baseAccount := authtypes.NewBaseAccountWithAddress(vaultShareMarkerAddress)
 	newMarker := markertypes.NewMarkerAccount(
-		baseAccount,
+		authtypes.NewBaseAccountWithAddress(vaultShareMarkerAddress),
 		sdk.NewInt64Coin(shareDenom, Supply),
 		markerManager,
 		[]markertypes.AccessGrant{
@@ -224,11 +352,6 @@ func (k *Keeper) createVaultMarker(ctx sdk.Context, markerManager sdk.AccAddress
 		[]string{},
 	)
 	newMarker.SetRequireDepositAccess(true)
-
-	if err := k.MarkerKeeper.AddFinalizeAndActivateMarker(ctx, newMarker); err != nil {
-		return nil, fmt.Errorf("failed to create and activate vault share marker: %w", err)
-	}
-
 	return newMarker, nil
 }
 

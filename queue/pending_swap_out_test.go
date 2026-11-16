@@ -116,9 +116,9 @@ func TestPendingSwapOutQueueWalk(t *testing.T) {
 	if addr1.Bech32 > addr2.Bech32 {
 		addr1, addr2 = addr2, addr1
 	}
-	req1 := &vtypes.PendingSwapOut{VaultAddress: addr1.Bech32, Owner: addr1.Bech32, RedeemDenom: "ylds", Shares: sdk.NewInt64Coin("vshares", 25)}
-	req2 := &vtypes.PendingSwapOut{VaultAddress: addr2.Bech32, Owner: addr2.Bech32, RedeemDenom: "ylds", Shares: sdk.NewInt64Coin("vshares", 50)}
-	req3 := &vtypes.PendingSwapOut{VaultAddress: addr1.Bech32, Owner: addr2.Bech32, RedeemDenom: "ylds", Shares: sdk.NewInt64Coin("vshares", 100)}
+	req1 := &vtypes.PendingSwapOut{VaultAddress: addr1.Bech32, Owner: addr1.Bech32, RedeemDenom: "uylds.fcc", Shares: sdk.NewInt64Coin("vshares", 25)}
+	req2 := &vtypes.PendingSwapOut{VaultAddress: addr2.Bech32, Owner: addr2.Bech32, RedeemDenom: "uylds.fcc", Shares: sdk.NewInt64Coin("vshares", 50)}
+	req3 := &vtypes.PendingSwapOut{VaultAddress: addr1.Bech32, Owner: addr2.Bech32, RedeemDenom: "uylds.fcc", Shares: sdk.NewInt64Coin("vshares", 100)}
 	boom := errors.New("boom")
 
 	tests := []struct {

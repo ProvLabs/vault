@@ -15,7 +15,7 @@ import (
 )
 
 func (s *TestSuite) TestKeeper_MigrateFlattenMixedDenomVaults() {
-	underlying := "ylds"
+	underlying := "uylds.fcc"
 	payment := "usdc"
 
 	runMigration := func() {
@@ -183,7 +183,7 @@ func (s *TestSuite) TestKeeper_MigrateFlattenMixedDenomVaults() {
 }
 
 func (s *TestSuite) TestKeeper_MigrateFlattenLegacyVaultFailingCurrentValidation() {
-	underlying := "ylds"
+	underlying := "uylds.fcc"
 	payment := "usdc"
 
 	tests := []struct {
@@ -422,7 +422,7 @@ func (s *TestSuite) TestKeeper_MigrateAccrualRemainderDefaults() {
 }
 
 func (s *TestSuite) TestVaultModule_RunMigrations() {
-	underlying := "ylds"
+	underlying := "uylds.fcc"
 	payment := "usdc"
 
 	s.Run("vault pinned to v1 runs every registered migration in order", func() {
@@ -497,7 +497,7 @@ func (s *TestSuite) TestVaultModule_RunMigrations() {
 }
 
 func (s *TestSuite) TestKeeper_MigrateEnableMarkerDepositProtection() {
-	underlying := "ylds"
+	underlying := "uylds.fcc"
 
 	runMigration := func() {
 		s.Require().NoError(keeper.NewMigrator(s.simApp.VaultKeeper).Migrate1to2(s.ctx), "1->2 migration should succeed")
@@ -657,7 +657,7 @@ func (s *TestSuite) TestKeeper_MigrateEnableGovOnlyVaultCreation() {
 }
 
 func (s *TestSuite) TestKeeper_SeedTotalValues() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	heldDenom := "usdc"
 
@@ -795,7 +795,7 @@ func (s *TestSuite) TestKeeper_SeedTotalValues() {
 }
 
 func (s *TestSuite) TestVaultModule_RunMigrationsSeedsTotalValues() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 
 	s.Run("vault pinned to v2 advances to the current version and gets its total seeded", func() {

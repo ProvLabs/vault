@@ -48,6 +48,17 @@ message EventVaultCreated {
   string underlying_asset = 4;
 }
 
+// EventShareMarkerAdopted is emitted when CreateVault adopts a share marker created in advance,
+// replacing its grants and settings with the vault's.
+message EventShareMarkerAdopted {
+  // vault_address is the bech32 address of the vault that adopted the marker.
+  string vault_address = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // share_denom is the denom of the adopted share marker.
+  string share_denom = 2;
+  // authority is the CreateVault signer that held admin access on the marker.
+  string authority = 3 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+}
+
 // EventDenomUnit describes a single denom unit entry that is included in the
 // share denom metadata emitted with EventSetShareDenomMetadata.
 message EventDenomUnit {

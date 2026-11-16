@@ -1,0 +1,1 @@
+* Let `CreateVault` adopt a share marker created in advance in the `Proposed` status with deposit access required when the signer holds admin access on it, so a proposer can hold a share denom through a vault creation proposal's voting period [#100](https://github.com/provlabs/vault/issues/100).

@@ -3,6 +3,7 @@ package simulation_test
 import (
 	"context"
 	"math/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +96,53 @@ func (s *VaultSimTestSuite) TestSimulateMsgCreateVault() {
 	s.Require().NotEmpty(opMsg.Name, "operationMsg.Name")
 	s.Require().NotEmpty(opMsg.Route, "operationMsg.Route")
 	s.Require().Len(futureOps, 0, "futureOperations")
+}
+
+func (s *VaultSimTestSuite) TestSimulateMsgCreateVaultFromMarker() {
+	tests := []struct {
+		name    string
+		govOnly bool
+	}{
+		{name: "gov-only vault creation, governance adopts the proposed share marker", govOnly: true},
+		{name: "permissionless vault creation, governance still adopts the proposed share marker", govOnly: false},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			params, err := s.app.VaultKeeper.Params.Get(s.ctx)
+			s.Require().NoError(err, "failed to read vault params")
+			params.GovOnlyVaultCreation = tc.govOnly
+			s.Require().NoError(s.app.VaultKeeper.Params.Set(s.ctx, params), "failed to set gov_only_vault_creation to %t", tc.govOnly)
+
+			op := simulation.SimulateMsgCreateVaultFromMarker(*s.app.VaultKeeper)
+			opMsg, futureOps, err := op(s.random, s.app.BaseApp, s.ctx, s.accs, "")
+			s.Require().NoError(err, "SimulateMsgCreateVaultFromMarker")
+			s.Require().True(opMsg.OK, "operation %s should adopt the proposed share marker: %s", opMsg.Name, opMsg.Comment)
+			s.Require().Empty(futureOps, "the marker is adopted in the same operation, so no future operations")
+
+			shareDenom := s.vaultShareDenomWithPrefix("proposedtoken")
+			s.Require().NotEmpty(shareDenom, "a vault for the proposed share marker should exist")
+			shareMarker, err := s.app.MarkerKeeper.GetMarkerByDenom(s.ctx, shareDenom)
+			s.Require().NoError(err, "share marker %s should exist", shareDenom)
+			s.Assert().Equal(markertypes.StatusActive, shareMarker.GetStatus(), "adopted share marker %s should be active", shareDenom)
+		})
+	}
+}
+
+// vaultShareDenomWithPrefix returns the share denom of the first vault whose share denom starts with
+// prefix, or an empty string when there is none.
+func (s *VaultSimTestSuite) vaultShareDenomWithPrefix(prefix string) string {
+	vaultAddrs, err := s.app.VaultKeeper.GetVaults(s.ctx)
+	s.Require().NoError(err, "failed to list vaults")
+	for _, vaultAddr := range vaultAddrs {
+		vault, err := s.app.VaultKeeper.GetVault(s.ctx, vaultAddr)
+		s.Require().NoError(err, "failed to get vault %s", vaultAddr)
+		if strings.HasPrefix(vault.TotalShares.Denom, prefix) {
+			return vault.TotalShares.Denom
+		}
+	}
+	return ""
 }
 
 func (s *VaultSimTestSuite) TestSimulateMsgSwapIn() {

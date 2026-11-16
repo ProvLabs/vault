@@ -228,6 +228,11 @@ Each route resolves the vault lookup the same way every other consumer does, so 
 Given a **share denom**, the corresponding vault account address is derived deterministically:  
 `addr = AddressHash("vault/<shareDenom>")`. This enables “find the vault by share denom” without maintaining a separate index.
 
+Because both the vault address and the share marker address are public before the vault exists, `CreateVault` tolerates what an outside account can put there without a signature:
+
+- **Vault address:** an existing `BaseAccount` or SDK vesting account with sequence 0 and no public key (what a bank send or a vesting account message creates) is adopted as the vault's base account, keeping its account number. A vesting account must also hold no delegations, and adopting it unlocks its vesting coins. Any other account type, including module accounts, is rejected. Balances already held there stay in place: underlying is treated as interest reserves, other denoms are ignored by accounting.
+- **Share marker address:** a non-marker account with sequence 0 is adopted by `x/marker`. `CreateVault` moves every balance held there into the vault account: underlying becomes interest reserves and other denoms are ignored by accounting, so none of it counts toward total value. An existing marker is adopted only when it is `Proposed`, requires deposit access, and the `CreateVault` signer holds `ACCESS_ADMIN` on it; see [CreateVault](03_messages.md#createvault).
+
 ---
 
 ## Genesis Notes

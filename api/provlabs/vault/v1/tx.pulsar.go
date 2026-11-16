@@ -33336,7 +33336,8 @@ const (
 // Who may sign depends on the module's gov_only_vault_creation param: when it is
 // enabled only the governance module account may sign, so a vault can only come
 // into existence through a passed proposal; when it is disabled any account may
-// sign and create a vault directly.
+// sign and create a vault directly. If a marker for share_denom already exists, it
+// is adopted only when it is Proposed and the signer holds admin access on it.
 type MsgCreateVaultRequest struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

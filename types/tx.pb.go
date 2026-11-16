@@ -38,7 +38,8 @@ const _ = proto.GoGoProtoPackageIsVersion3 // please upgrade the proto package
 // Who may sign depends on the module's gov_only_vault_creation param: when it is
 // enabled only the governance module account may sign, so a vault can only come
 // into existence through a passed proposal; when it is disabled any account may
-// sign and create a vault directly.
+// sign and create a vault directly. If a marker for share_denom already exists, it
+// is adopted only when it is Proposed and the signer holds admin access on it.
 type MsgCreateVaultRequest struct {
 	// admin is the initial administrator of the vault. It is designated by the
 	// signer and is not required to be the signer itself.

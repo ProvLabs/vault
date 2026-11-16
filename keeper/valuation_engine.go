@@ -271,7 +271,7 @@ func (k Keeper) WalkTotalValue(ctx sdk.Context, vault types.VaultAccount) (math.
 }
 
 // InitTotalValue seeds a new vault's materialized total by deriving it rather than assuming zero,
-// since its principal address may already hold a balance sent there before the vault existed. The
+// so the stored total starts out agreeing with WalkTotalValue. The
 // walk is bounded here: a vault being created prices no denoms yet.
 func (k Keeper) InitTotalValue(ctx sdk.Context, vault *types.VaultAccount) error {
 	if _, err := k.RecomputeTotalValue(ctx, *vault); err != nil {

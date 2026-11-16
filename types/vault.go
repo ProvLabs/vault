@@ -9,6 +9,7 @@ import (
 
 	sdkmath "cosmossdk.io/math"
 
+	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	proto "github.com/cosmos/gogoproto/proto"
@@ -147,6 +148,24 @@ func NewVaultAccount(baseAcc *authtypes.BaseAccount, admin, shareDenom, underlyi
 // Clone makes a VaultAccount instance copy.
 func (v VaultAccount) Clone() *VaultAccount {
 	return protoadapt.MessageV1Of(gproto.Clone(protoadapt.MessageV2Of(&v))).(*VaultAccount)
+}
+
+// GetPubKey always returns nil because no key can sign for a vault account.
+func (v VaultAccount) GetPubKey() cryptotypes.PubKey {
+	return nil
+}
+
+// SetPubKey always fails so the ante handler cannot bind a key to a vault address.
+//
+// A vault address is a truncated hash of the share denom, so a key whose address collides with it
+// must not be able to sign for the vault.
+func (v *VaultAccount) SetPubKey(_ cryptotypes.PubKey) error {
+	return fmt.Errorf("not supported for vault accounts")
+}
+
+// SetSequence always fails because a vault account never signs transactions.
+func (v *VaultAccount) SetSequence(_ uint64) error {
+	return fmt.Errorf("not supported for vault accounts")
 }
 
 // ValidateSwapLimits ensures that the provided min and max swap values are valid

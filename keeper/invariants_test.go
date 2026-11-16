@@ -9,7 +9,7 @@ import (
 )
 
 func (s *TestSuite) TestTotalValueInvariant() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 
@@ -224,7 +224,7 @@ func (s *TestSuite) TestTotalValueInvariant() {
 }
 
 func (s *TestSuite) TestTotalValueInvariant_ReportsEveryOffendingVault() {
-	first := s.setupBaseVault("ylds", "vshareone")
+	first := s.setupBaseVault("uylds.fcc", "vshareone")
 	second := s.setupBaseVault("uusd", "vsharetwo")
 
 	s.setStoredTotalValue(first, sdkmath.NewInt(11))
@@ -239,7 +239,7 @@ func (s *TestSuite) TestTotalValueInvariant_ReportsEveryOffendingVault() {
 }
 
 func (s *TestSuite) TestShareSupplyInvariant() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 
 	tests := []struct {
@@ -319,7 +319,7 @@ func (s *TestSuite) TestShareSupplyInvariant() {
 }
 
 func (s *TestSuite) TestEscrowedSharesInvariant() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	assets := sdk.NewInt64Coin(underlyingDenom, 5_000)
 
@@ -431,7 +431,7 @@ func (s *TestSuite) TestEscrowedSharesInvariant() {
 }
 
 func (s *TestSuite) TestAllInvariants() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 
 	tests := []struct {

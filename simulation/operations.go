@@ -17,6 +17,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
 	simtypes "github.com/cosmos/cosmos-sdk/types/simulation"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	"github.com/cosmos/cosmos-sdk/x/simulation"
 
 	"github.com/provenance-io/provenance/x/exchange"
@@ -26,6 +27,7 @@ import (
 
 const (
 	OpWeightMsgCreateVault           = "op_weight_msg_create_vault"
+	OpWeightMsgCreateVaultFromMarker = "op_weight_msg_create_vault_from_marker"
 	OpWeightMsgSwapIn                = "op_weight_msg_swap_in"
 	OpWeightMsgSwapOut               = "op_weight_msg_swap_out"
 	OpWeightMsgUpdateInterestRate    = "op_weight_msg_update_interest_rate"
@@ -60,7 +62,8 @@ const (
 )
 
 var DefaultWeights = map[string]int{
-	OpWeightMsgCreateVault:           4,
+	OpWeightMsgCreateVault:           3,
+	OpWeightMsgCreateVaultFromMarker: 1,
 	OpWeightMsgSwapIn:                14,
 	OpWeightMsgSwapOut:               8,
 	OpWeightMsgUpdateInterestRate:    7,
@@ -97,6 +100,7 @@ var DefaultWeights = map[string]int{
 func WeightedOperations(simState module.SimulationState, k keeper.Keeper) simulation.WeightedOperations {
 	var (
 		wCreateVault           int
+		wCreateVaultFromMarker int
 		wSwapIn                int
 		wSwapOut               int
 		wUpdateInterestRate    int
@@ -131,6 +135,7 @@ func WeightedOperations(simState module.SimulationState, k keeper.Keeper) simula
 	)
 
 	simState.AppParams.GetOrGenerate(OpWeightMsgCreateVault, &wCreateVault, simState.Rand, func(_ *rand.Rand) { wCreateVault = DefaultWeights[OpWeightMsgCreateVault] })
+	simState.AppParams.GetOrGenerate(OpWeightMsgCreateVaultFromMarker, &wCreateVaultFromMarker, simState.Rand, func(_ *rand.Rand) { wCreateVaultFromMarker = DefaultWeights[OpWeightMsgCreateVaultFromMarker] })
 	simState.AppParams.GetOrGenerate(OpWeightMsgSwapIn, &wSwapIn, simState.Rand, func(_ *rand.Rand) { wSwapIn = DefaultWeights[OpWeightMsgSwapIn] })
 	simState.AppParams.GetOrGenerate(OpWeightMsgSwapOut, &wSwapOut, simState.Rand, func(_ *rand.Rand) { wSwapOut = DefaultWeights[OpWeightMsgSwapOut] })
 	simState.AppParams.GetOrGenerate(OpWeightMsgUpdateInterestRate, &wUpdateInterestRate, simState.Rand, func(_ *rand.Rand) { wUpdateInterestRate = DefaultWeights[OpWeightMsgUpdateInterestRate] })
@@ -165,6 +170,7 @@ func WeightedOperations(simState module.SimulationState, k keeper.Keeper) simula
 
 	return simulation.WeightedOperations{
 		simulation.NewWeightedOperation(wCreateVault, SimulateMsgCreateVault(k)),
+		simulation.NewWeightedOperation(wCreateVaultFromMarker, SimulateMsgCreateVaultFromMarker(k)),
 		simulation.NewWeightedOperation(wSwapIn, SimulateMsgSwapIn(k)),
 		simulation.NewWeightedOperation(wSwapOut, SimulateMsgSwapOut(k)),
 		simulation.NewWeightedOperation(wUpdateInterestRate, SimulateMsgUpdateInterestRate(k)),
@@ -232,26 +238,7 @@ func SimulateMsgCreateVault(k keeper.Keeper) simtypes.Operation {
 			WithdrawalDelaySeconds: interest.SecondsPerDay,
 		}
 
-		if r.Intn(2) == 0 {
-			msg.MinSwapInValue = math.NewInt(int64(r.Intn(1000))).String()
-		}
-		if r.Intn(2) == 0 {
-			msg.MinSwapOutValue = math.NewInt(int64(r.Intn(1000))).String()
-		}
-		if r.Intn(2) == 0 {
-			minSwapIn, ok := math.NewIntFromString(msg.MinSwapInValue)
-			if !ok {
-				minSwapIn = math.ZeroInt()
-			}
-			msg.MaxSwapInValue = minSwapIn.Add(math.NewInt(int64(r.Intn(10000) + 1))).String()
-		}
-		if r.Intn(2) == 0 {
-			minSwapOut, ok := math.NewIntFromString(msg.MinSwapOutValue)
-			if !ok {
-				minSwapOut = math.ZeroInt()
-			}
-			msg.MaxSwapOutValue = minSwapOut.Add(math.NewInt(int64(r.Intn(10000) + 1))).String()
-		}
+		randomizeSwapLimits(r, msg)
 
 		handler := keeper.NewMsgServer(&k)
 		_, err = handler.CreateVault(ctx, msg)
@@ -261,6 +248,102 @@ func SimulateMsgCreateVault(k keeper.Keeper) simtypes.Operation {
 
 		return simtypes.NewOperationMsg(msg, true, ""), nil, nil
 	}
+}
+
+// SimulateMsgCreateVaultFromMarker creates a Proposed share marker that grants the governance
+// authority admin access, as a proposer would before a vault creation proposal, then adopts it with a
+// governance-signed CreateVault in the same operation.
+func SimulateMsgCreateVaultFromMarker(k keeper.Keeper) simtypes.Operation {
+	return func(r *rand.Rand, _ *baseapp.BaseApp, ctx sdk.Context,
+		accs []simtypes.Account, _ string,
+	) (simtypes.OperationMsg, []simtypes.FutureOperation, error) {
+		err := Setup(ctx, r, k, k.AuthKeeper, k.BankKeeper, k.MarkerKeeper, accs)
+		if err != nil {
+			return simtypes.NoOpMsg(types.ModuleName, sdk.MsgTypeURL(&types.MsgCreateVaultRequest{}), "unable to setup initial state"), nil, err
+		}
+
+		proposer, _ := simtypes.RandomAcc(r, accs)
+		underlying, err := getRandomDenom(r, k, ctx, proposer)
+		if err != nil {
+			return simtypes.NoOpMsg(types.ModuleName, sdk.MsgTypeURL(&types.MsgCreateVaultRequest{}), "unable to get random underlying denom"), nil, nil
+		}
+		msg := &types.MsgCreateVaultRequest{
+			Authority:              k.GetAuthorityString(),
+			Admin:                  proposer.Address.String(),
+			ShareDenom:             fmt.Sprintf("proposedtoken%d", r.Intn(100_000)),
+			UnderlyingAsset:        underlying,
+			WithdrawalDelaySeconds: interest.SecondsPerDay,
+		}
+		randomizeSwapLimits(r, msg)
+
+		markerKeeper, ok := k.MarkerKeeper.(markerkeeper.Keeper)
+		if !ok {
+			return simtypes.NoOpMsg(types.ModuleName, sdk.MsgTypeURL(msg), "marker keeper is not of type markerkeeper.Keeper"), nil, nil
+		}
+
+		cacheCtx, write := ctx.CacheContext()
+		governanceAdminGrant := markertypes.AccessGrant{Address: k.GetAuthorityString(), Permissions: markertypes.AccessList{markertypes.Access_Admin}}
+		if err = AddProposedShareMarker(cacheCtx, markerKeeper, msg.ShareDenom, proposer.Address, governanceAdminGrant); err != nil {
+			return simtypes.NoOpMsg(types.ModuleName, sdk.MsgTypeURL(msg), err.Error()), nil, nil
+		}
+		if err = PrepareVaultMarkers(cacheCtx, k.AuthKeeper, markerKeeper, underlying, msg.ShareDenom); err != nil {
+			return simtypes.NoOpMsg(types.ModuleName, sdk.MsgTypeURL(msg), fmt.Sprintf("failed to prepare vault markers: %s", err)), nil, nil
+		}
+		if _, err = keeper.NewMsgServer(&k).CreateVault(cacheCtx, msg); err != nil {
+			return simtypes.NoOpMsg(types.ModuleName, sdk.MsgTypeURL(msg), err.Error()), nil, nil
+		}
+		write()
+
+		return simtypes.NewOperationMsg(msg, true, "adopted proposed share marker"), nil, nil
+	}
+}
+
+// randomizeSwapLimits sets each of msg's minimum and maximum swap values half the time, keeping every
+// maximum above its minimum.
+func randomizeSwapLimits(r *rand.Rand, msg *types.MsgCreateVaultRequest) {
+	if r.Intn(2) == 0 {
+		msg.MinSwapInValue = math.NewInt(int64(r.Intn(1000))).String()
+	}
+	if r.Intn(2) == 0 {
+		msg.MinSwapOutValue = math.NewInt(int64(r.Intn(1000))).String()
+	}
+	if r.Intn(2) == 0 {
+		minSwapIn, ok := math.NewIntFromString(msg.MinSwapInValue)
+		if !ok {
+			minSwapIn = math.ZeroInt()
+		}
+		msg.MaxSwapInValue = minSwapIn.Add(math.NewInt(int64(r.Intn(10000) + 1))).String()
+	}
+	if r.Intn(2) == 0 {
+		minSwapOut, ok := math.NewIntFromString(msg.MinSwapOutValue)
+		if !ok {
+			minSwapOut = math.ZeroInt()
+		}
+		msg.MaxSwapOutValue = minSwapOut.Add(math.NewInt(int64(r.Intn(10000) + 1))).String()
+	}
+}
+
+// AddProposedShareMarker creates a Proposed, deposit-protected coin marker for denom managed by manager,
+// with delete access for manager plus grants, as an account sending MsgAddMarkerRequest could.
+func AddProposedShareMarker(ctx sdk.Context, mk markerkeeper.Keeper, denom string, manager sdk.AccAddress, grants ...markertypes.AccessGrant) error {
+	accessGrants := append([]markertypes.AccessGrant{{Address: manager.String(), Permissions: markertypes.AccessList{markertypes.Access_Delete}}}, grants...)
+	proposedMarker := markertypes.NewMarkerAccount(
+		authtypes.NewBaseAccountWithAddress(markertypes.MustGetMarkerAddress(denom)),
+		sdk.NewInt64Coin(denom, 0),
+		manager,
+		accessGrants,
+		markertypes.StatusProposed,
+		markertypes.MarkerType_Coin,
+		false,
+		true,
+		false,
+		[]string{},
+	)
+	proposedMarker.SetRequireDepositAccess(true)
+	if err := mk.AddMarkerAccount(ctx, proposedMarker); err != nil {
+		return fmt.Errorf("failed to add proposed share marker %s: %w", denom, err)
+	}
+	return nil
 }
 
 func SimulateMsgSwapIn(k keeper.Keeper) simtypes.Operation {

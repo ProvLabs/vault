@@ -218,7 +218,7 @@ func (AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Use:       "create [authority] [admin] [share_denom] [underlying_asset]",
 					Alias:     []string{"c", "new"},
 					Short:     "Create a new vault",
-					Long:      "Create a new vault with an underlying asset and share denom, administered by the designated admin. Optionally set a withdrawal delay that queues swap-outs until the delay elapses. The authority is the signer: when the module's gov_only_vault_creation param is enabled it must be the governance module account, so the command is run with --generate-only and the message submitted as a governance proposal; otherwise it can be any account creating the vault directly.",
+					Long:      "Create a new vault with an underlying asset and share denom, administered by the designated admin. Optionally set a withdrawal delay that queues swap-outs until the delay elapses. The authority is the signer: when the module's gov_only_vault_creation param is enabled it must be the governance module account, so the command is run with --generate-only and the message submitted as a governance proposal; otherwise it can be any account creating the vault directly. A share marker created in advance in the Proposed status with deposit access required is adopted when the authority holds admin access on it.",
 					Example:   fmt.Sprintf("%s create %s %s svnhash nhash --withdrawal-delay-seconds 86400\n%s create %s %s svnhash nhash --withdrawal-delay-seconds 86400 --generate-only", txStart, exampleAdminAddr, exampleAdminAddr, txStart, exampleAuthorityAddr, exampleAdminAddr),
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{
 						{ProtoField: fieldAuthority},

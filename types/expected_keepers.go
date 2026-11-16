@@ -16,9 +16,13 @@ type MarkerKeeper interface {
 	MintCoin(ctx sdk.Context, caller sdk.AccAddress, coin sdk.Coin) error
 	BurnCoin(ctx sdk.Context, caller sdk.AccAddress, coin sdk.Coin) error
 	AddFinalizeAndActivateMarker(ctx sdk.Context, marker types.MarkerAccountI) error
+	FinalizeMarker(ctx sdk.Context, caller sdk.Address, denom string) error
+	ActivateMarker(ctx sdk.Context, caller sdk.Address, denom string) error
 	TransferCoin(ctx sdk.Context, from, to, admin sdk.AccAddress, amount sdk.Coin) error
 	WithdrawCoins(ctx sdk.Context, caller sdk.AccAddress, recipient sdk.AccAddress, denom string, coins sdk.Coins) error
 	GetMarker(ctx sdk.Context, address sdk.AccAddress) (types.MarkerAccountI, error)
+	RemoveNetAssetValues(ctx sdk.Context, markerAddr sdk.AccAddress)
+	ClearSendDeny(ctx sdk.Context, markerAddr sdk.AccAddress)
 	GetMarkerByDenom(ctx sdk.Context, denom string) (types.MarkerAccountI, error)
 	SetMarker(ctx sdk.Context, marker types.MarkerAccountI) error
 	IsMarkerAccount(ctx sdk.Context, addr sdk.AccAddress) bool
@@ -66,6 +70,7 @@ type NameKeeper interface {
 
 type AttributeKeeper interface {
 	SetAttribute(ctx sdk.Context, attr attrtypes.Attribute, owner sdk.AccAddress) error
+	SetAccountData(ctx sdk.Context, addr string, value string) error
 }
 
 // ExchangeKeeper defines the subset of the Provenance exchange module keeper

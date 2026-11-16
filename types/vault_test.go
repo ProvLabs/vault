@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"cosmossdk.io/math"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -958,6 +959,39 @@ func TestNewVaultAccount(t *testing.T) {
 			require.Equal(t, tc.underlyingAsset, vault.UnderlyingAsset, "NewVaultAccount should set UnderlyingAsset for case: %s", tc.name)
 			require.Equal(t, sdk.NewInt64Coin(tc.underlyingAsset, 0), vault.OutstandingAumFee, "NewVaultAccount should seed OutstandingAumFee as a zero coin of the underlying asset for case: %s", tc.name)
 			require.NoError(t, vault.Validate(), "NewVaultAccount should produce a valid single-denom vault for case: %s", tc.name)
+		})
+	}
+}
+
+func TestVaultAccount_RejectsSigningKey(t *testing.T) {
+	vaultAddr := types.GetVaultAddress("vshare")
+	collidingPubKey := secp256k1.GenPrivKey().PubKey()
+
+	baseAccountWithStoredPubKey := authtypes.NewBaseAccountWithAddress(vaultAddr)
+	require.NoError(t, baseAccountWithStoredPubKey.SetPubKey(collidingPubKey), "failed to seed pubkey on base account %s", vaultAddr)
+
+	tests := []struct {
+		name        string
+		baseAccount *authtypes.BaseAccount
+	}{
+		{
+			name:        "new vault account rejects a pubkey and sequence",
+			baseAccount: authtypes.NewBaseAccountWithAddress(vaultAddr),
+		},
+		{
+			name:        "vault account over a base account that already stores a pubkey reports none",
+			baseAccount: baseAccountWithStoredPubKey,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var account sdk.AccountI = types.NewVaultAccount(tc.baseAccount, utils.TestAddress().Bech32, "vshare", "uusd", 0, 0, "", "", "", "")
+
+			require.ErrorContains(t, account.SetPubKey(collidingPubKey), "not supported for vault accounts", "vault account %s must refuse a signing pubkey", vaultAddr)
+			require.Nil(t, account.GetPubKey(), "vault account %s must never report a pubkey the ante handler could verify against", vaultAddr)
+			require.ErrorContains(t, account.SetSequence(1), "not supported for vault accounts", "vault account %s must refuse a sequence change", vaultAddr)
+			require.Zero(t, account.GetSequence(), "vault account %s sequence should stay at zero", vaultAddr)
 		})
 	}
 }

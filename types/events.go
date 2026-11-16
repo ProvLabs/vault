@@ -47,6 +47,15 @@ func NewEventVaultCreated(vault *VaultAccount) *EventVaultCreated {
 	}
 }
 
+// NewEventShareMarkerAdopted creates a new EventShareMarkerAdopted event.
+func NewEventShareMarkerAdopted(vault *VaultAccount, authority string) *EventShareMarkerAdopted {
+	return &EventShareMarkerAdopted{
+		VaultAddress: vault.GetAddress().String(),
+		ShareDenom:   vault.TotalShares.Denom,
+		Authority:    authority,
+	}
+}
+
 // NewEventSwapIn creates a new EventSwapIn event.
 func NewEventSwapIn(vaultAddress, owner string, amountIn, sharesReceived sdk.Coin) *EventSwapIn {
 	return &EventSwapIn{

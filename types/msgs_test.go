@@ -142,9 +142,9 @@ func TestMsgCreateVaultRequest_ValidateBasic(t *testing.T) {
 				Admin:           admin,
 				ShareDenom:      "vaultshare",
 				UnderlyingAsset: "uusd",
-				PaymentDenom:    "ylds",
+				PaymentDenom:    "uylds.fcc",
 			},
-			expectedErr: fmt.Errorf("payment denom is deprecated: vaults are single-denom, so payment denom (%q) must be empty or equal underlying asset (%q)", "ylds", "uusd"),
+			expectedErr: fmt.Errorf("payment denom is deprecated: vaults are single-denom, so payment denom (%q) must be empty or equal underlying asset (%q)", "uylds.fcc", "uusd"),
 		},
 		{
 			name: "swap out delay over two years (not allowed)",

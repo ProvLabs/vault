@@ -15,7 +15,7 @@ import (
 )
 
 func (s *TestSuite) TestKeeper_ProcessPendingSwapOuts() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	assets := sdk.NewInt64Coin(underlyingDenom, 50)
 	testBlockTime := time.Now().UTC()
 	duePayoutTime := testBlockTime.Add(-1 * time.Hour).Unix()
@@ -167,15 +167,15 @@ func (s *TestSuite) TestKeeper_ProcessPendingSwapOuts() {
 				// AUM Fee events
 				provLabsAddr, err := s.k.GetAUMFeeAddress(s.ctx)
 				s.Require().NoError(err, "failed to get AUM fee address")
-				expectedEvents = append(expectedEvents, createSendCoinEvents(principalAddress.String(), provLabsAddr.String(), "4ylds")...)
+				expectedEvents = append(expectedEvents, createSendCoinEvents(principalAddress.String(), provLabsAddr.String(), "4uylds.fcc")...)
 				feeEvent, err := sdk.TypedEventToEvent(&types.EventVaultFeeCollected{
 					VaultAddress:      vaultAddr.String(),
-					CollectedAmount:   "4ylds",
-					RequestedAmount:   "4ylds",
-					AumSnapshot:       "50ylds",
+					CollectedAmount:   "4uylds.fcc",
+					RequestedAmount:   "4uylds.fcc",
+					AumSnapshot:       "50uylds.fcc",
 					DurationSeconds:   testBlockTime.Unix() - 1,
-					OutstandingAmount: "0ylds",
-					ForfeitedAmount:   "0ylds",
+					OutstandingAmount: "0uylds.fcc",
+					ForfeitedAmount:   "0uylds.fcc",
 				})
 				s.Require().NoError(err, "TypedEventToEvent should not error for EventVaultFeeCollected")
 				expectedEvents = append(expectedEvents, feeEvent)
@@ -881,7 +881,7 @@ func (s *TestSuite) TestKeeper_DeferSwapOutRetry_MissingEntry() {
 }
 
 func (s *TestSuite) TestKeeper_ProcessSwapOutJobs() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	assets := sdk.NewInt64Coin(underlyingDenom, 50)
 	testBlockTime := time.Now().UTC()
 	duePayoutTime := testBlockTime.Add(-1 * time.Hour).Unix()
@@ -1084,7 +1084,7 @@ func (s *TestSuite) TestKeeper_ProcessSwapOutJobs() {
 }
 
 func (s *TestSuite) TestKeeper_ProcessSingleWithdrawal_AddressErrors() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	assets := sdk.NewInt64Coin(underlyingDenom, 50)
 	vaultAddr := types.GetVaultAddress(shareDenom)
@@ -1140,7 +1140,7 @@ func (s *TestSuite) TestKeeper_ProcessSingleWithdrawal_AddressErrors() {
 }
 
 func (s *TestSuite) TestKeeper_RefundWithdrawal_AddressErrors() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	assets := sdk.NewInt64Coin(underlyingDenom, 50)
 	vaultAddr := types.GetVaultAddress(shareDenom)
@@ -1265,7 +1265,7 @@ func (s *TestSuite) TestKeeper_GetRefundReason() {
 // their errors with the typed sentinels, so the %w chain stays intact from the point of failure all
 // the way to getRefundReason. A broken chain would silently downgrade the refund reason to unknown.
 func (s *TestSuite) TestKeeper_ProcessSingleWithdrawal_TypedSentinels() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	assets := sdk.NewInt64Coin(underlyingDenom, 50)
 
 	escrowVault := func(shareDenom string, vaultAddr sdk.AccAddress) (*types.VaultAccount, sdk.AccAddress, sdk.Coin) {

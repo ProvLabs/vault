@@ -102,11 +102,59 @@ Creates a new vault account with a configured underlying asset, withdrawal delay
     * Maximums: An empty string "" clears/disables the maximum limit.
 * **Constraints:** Any provided maximum swap value must be **positive (> 0)**. A value of "0" is invalid and will be rejected.
 
+* **Existing Share Marker:** `CreateVault` adopts an existing share marker only when it is `Proposed`, requires deposit access, and `authority` holds `ACCESS_ADMIN` on it; any other existing marker is rejected. Adoption replaces the marker with the standard vault share marker at the same account number, dropping the creator's grants, settings, net asset values, send deny entries, and account data, then finalizes and activates it and emits `EventShareMarkerAdopted`. Bank denom metadata and attributes on the marker address are kept; the vault admin can replace the metadata with `SetShareDenomMetadata`. Every balance already at the marker address is moved to the vault account, where the underlying serves as reserves, whether or not a marker was adopted. See [Preparing the Share Marker for a Proposal](#preparing-the-share-marker-for-a-proposal).
+* **Pre-existing Accounts:** an unused `BaseAccount` or SDK vesting account at the vault address is adopted; see [Deterministic Vault Addressing](02_state.md#deterministic-vault-addressing).
+
 * **Request:** `MsgCreateVaultRequest { authority, admin, share_denom, underlying_asset, withdrawal_delay_seconds, min_swap_in_value?, min_swap_out_value?, max_swap_in_value?, max_swap_out_value? }`
 * **Response:** `MsgCreateVaultResponse { vault_address }`
 
 > **Deprecated:** `payment_denom` is deprecated but retained on the wire for compatibility with
 > released clients; if set, it must equal `underlying_asset` or the message is rejected.
+
+### Preparing the Share Marker for a Proposal
+
+While `gov_only_vault_creation` is on, a vault is created by a proposal, and its share denom is public for the whole voting period. Any account could create a marker for that denom first and make the proposal fail. Until a marker exists, the share marker address is also a plain account anyone can send coins to, and `CreateVault` moves every balance found there into the vault account, so its cost grows with the number of denoms sent. To prevent both, the proposer stages the share marker, requiring deposit access, before submitting the proposal:
+
+1. Look up the governance module account address:
+   `provenanced q auth module-account gov`
+2. Create the share marker in the `Proposed` status with zero supply, requiring deposit access so no one can send coins to it:
+   `provenanced tx marker new 0<share_denom> --require-deposit-access --from <proposer>`
+   The marker type, other flags, and grants do not matter, since adoption replaces them. The denom must pass the marker module's unrestricted denom rules, and the transaction pays the usual `MsgAddMarker` fee.
+3. Grant the governance module account admin access:
+   `provenanced tx marker grant <gov_address> <share_denom> admin --from <proposer>`
+4. Leave the marker `Proposed`. Do not finalize or activate it, since `CreateVault` rejects a marker in any other status.
+5. Check that the marker will be accepted (see [Checking a Staged Share Marker](#checking-a-staged-share-marker)).
+6. Build the `CreateVault` message with the governance module account as `authority` and submit it as a proposal:
+   `provenanced tx vault create <gov_address> <admin> <share_denom> <underlying_asset> --generate-only`
+
+For example, a proposer holding the key `proposer` stages `jackthecat` for a vault backed by `uylds.fcc`:
+
+```sh
+GOV=$(provenanced q auth module-account gov --output json | jq -r '.account.value.address')
+provenanced tx marker new 0jackthecat --require-deposit-access --from proposer
+provenanced tx marker grant "$GOV" jackthecat admin --from proposer
+provenanced tx vault create "$GOV" <admin> jackthecat uylds.fcc --generate-only
+```
+
+Until the proposal executes, the proposer manages the marker and no other account can create one for the denom. When `gov_only_vault_creation` is off, the same flow works with the admin access granted to whichever account will sign `CreateVault`, and staging the marker early is still recommended to lock down the share denom and its address.
+
+#### Checking a Staged Share Marker
+
+Before submitting the proposal, or before signing `CreateVault` directly, the account that staged the marker confirms it will be adopted by querying the marker and its balances:
+
+```sh
+provenanced q marker get jackthecat --output json \
+  | jq '.marker | {status, require_deposit_access, access_control, address: .base_account.address}'
+provenanced q bank balances <address>
+```
+
+`CreateVault` adopts the marker only when:
+
+* `status` is `MARKER_STATUS_PROPOSED`.
+* `require_deposit_access` is `true`.
+* `access_control` grants `ACCESS_ADMIN` to the governance module account, or to whichever account will sign `CreateVault`.
+
+The balances should be empty. At creation, any coins there are moved out of the principal marker and into the vault account's reserves, so they never back shares.
 
 ---
 

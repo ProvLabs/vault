@@ -15,6 +15,7 @@ import (
 	"github.com/cometbft/cometbft/crypto/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	vestingexported "github.com/cosmos/cosmos-sdk/x/auth/vesting/exported"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 	"github.com/cosmos/gogoproto/proto"
@@ -871,6 +872,7 @@ type vaultAttrs struct {
 	minSwapOut             string
 	maxSwapIn              string
 	maxSwapOut             string
+	authority              string
 	expected               types.VaultAccount
 }
 
@@ -882,6 +884,7 @@ func (v vaultAttrs) GetMinSwapInValue() string         { return v.minSwapIn }
 func (v vaultAttrs) GetMinSwapOutValue() string        { return v.minSwapOut }
 func (v vaultAttrs) GetMaxSwapInValue() string         { return v.maxSwapIn }
 func (v vaultAttrs) GetMaxSwapOutValue() string        { return v.maxSwapOut }
+func (v vaultAttrs) GetAuthority() string              { return v.authority }
 
 // createSingleDenomVault creates a single-denom vault via keeper.CreateVault. It is the
 // shared workhorse behind the base-vault helpers now that vaults are single-denom.
@@ -1332,7 +1335,7 @@ func (s *TestSuite) createLegacyVaultAccount(shareDenom, underlyingDenom, paymen
 // denom whose internal NAV the overflow tests overwrite with oversized price/volume via
 // seedOversizedNAV.
 func (s *TestSuite) setupOversizedNAVVault() (*types.VaultAccount, keeper.Keeper, string, string) {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -1781,6 +1784,57 @@ func (s *TestSuite) findLastEventVaultPaused() *types.EventVaultPaused {
 		return paused
 	}
 	return nil
+}
+
+// findLastEventShareMarkerAdopted returns the most recent EventShareMarkerAdopted decoded from the
+// context event manager, or nil when none has been emitted.
+func (s *TestSuite) findLastEventShareMarkerAdopted() *types.EventShareMarkerAdopted {
+	events := s.ctx.EventManager().Events()
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Type != "provlabs.vault.v1.EventShareMarkerAdopted" {
+			continue
+		}
+		msg, err := sdk.ParseTypedEvent(abci.Event(events[i]))
+		s.Require().NoError(err, "parsing the EventShareMarkerAdopted typed event should succeed")
+		adopted, ok := msg.(*types.EventShareMarkerAdopted)
+		s.Require().True(ok, "parsed event should be *EventShareMarkerAdopted")
+		return adopted
+	}
+	return nil
+}
+
+// newBaseAccount returns a numbered, unsaved base account at addr.
+func (s *TestSuite) newBaseAccount(addr sdk.AccAddress) *authtypes.BaseAccount {
+	baseAccount, ok := s.simApp.AccountKeeper.NewAccountWithAddress(s.ctx, addr).(*authtypes.BaseAccount)
+	s.Require().True(ok, "new account at %s should be a base account", addr)
+	return baseAccount
+}
+
+// setFundedVestingAccount stores vestingAccount and funds it with its original vesting coins, as
+// MsgCreateVestingAccount does. It takes buildErr so a vesting account constructor can be passed directly.
+func (s *TestSuite) setFundedVestingAccount(vestingAccount vestingexported.VestingAccount, buildErr error) {
+	s.Require().NoError(buildErr, "failed to build vesting account")
+	s.simApp.AccountKeeper.SetAccount(s.ctx, vestingAccount)
+	s.Require().NoError(FundAccount(s.ctx, s.simApp, vestingAccount.GetAddress(), vestingAccount.GetOriginalVesting()),
+		"failed to fund vesting account %s", vestingAccount.GetAddress())
+}
+
+// addProposedShareMarker creates a Proposed, deposit-protected coin marker for denom managed by manager, with delete
+// access for manager plus grants, as an account sending MsgAddMarkerRequest could.
+func (s *TestSuite) addProposedShareMarker(denom string, manager sdk.AccAddress, grants ...markertypes.AccessGrant) {
+	s.Require().NoError(simulation.AddProposedShareMarker(s.ctx, s.simApp.MarkerKeeper, denom, manager, grants...), "failed to add proposed marker %s", denom)
+}
+
+// Denoms shared by the CreateVault squatting tests.
+const (
+	squattingShareDenom      = "jackthecat"
+	squattingUnderlyingDenom = "uylds.fcc"
+)
+
+// requireSquattingUnderlyingMarker activates the underlying marker the CreateVault squatting tests
+// share, with 1_000_000 supply managed by the suite admin.
+func (s *TestSuite) requireSquattingUnderlyingMarker() {
+	s.requireAddFinalizeAndActivateMarker(sdk.NewInt64Coin(squattingUnderlyingDenom, 1_000_000), s.adminAddr)
 }
 
 // expectedSettledInterest folds the vault's carried InterestRemainder into the interest accrued on

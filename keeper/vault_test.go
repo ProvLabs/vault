@@ -170,7 +170,7 @@ func (s *TestSuite) TestCreateVault_DefaultsPaymentDenomToUnderlying() {
 }
 
 func (s *TestSuite) TestSwapIn_SingleDenomEnforcement() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	unacceptedDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
@@ -202,7 +202,7 @@ func (s *TestSuite) TestSwapIn_SingleDenomEnforcement() {
 }
 
 func (s *TestSuite) TestSwapIn_Failures() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 	depositorAddr := s.CreateAndFundAccount(sdk.NewInt64Coin(underlyingDenom, 100))
@@ -247,7 +247,7 @@ func (s *TestSuite) TestSwapIn_ZeroShareDeposit() {
 
 	for i, tc := range tests {
 		s.Run(tc.name, func() {
-			underlyingDenom := fmt.Sprintf("ylds%d", i)
+			underlyingDenom := fmt.Sprintf("uylds.fcc%d", i)
 			shareDenom := fmt.Sprintf("vshare%d", i)
 			depositorFunding := math.NewInt(100)
 
@@ -553,7 +553,7 @@ func (s *TestSuite) TestSwapIn_DenyListedDepositor() {
 }
 
 func (s *TestSuite) TestSwapOut_RedeemsInUnderlying() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	blockTime := time.Now().UTC()
 	s.ctx = s.ctx.WithBlockTime(blockTime)
@@ -597,7 +597,7 @@ func (s *TestSuite) TestSwapOut_RedeemsInUnderlying() {
 }
 
 func (s *TestSuite) TestSwapOut_FailsWhenDisabled() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 	redeemerAddr := s.CreateAndFundAccount(sdk.NewCoin(shareDenom, math.NewInt(100)))
@@ -611,7 +611,7 @@ func (s *TestSuite) TestSwapOut_FailsWhenDisabled() {
 }
 
 func (s *TestSuite) TestSwapOut_FailsWithInsufficientShares() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 

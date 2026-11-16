@@ -1085,7 +1085,7 @@ func (s *TestSuite) TestVaultGenesis_ExportPanicsOnNAVKeyValueDenomMismatch() {
 }
 
 func (s *TestSuite) TestInitGenesis_SeedsTotalValueForVaultReachedThroughTheAuthStore() {
-	underlying := "ylds"
+	underlying := "uylds.fcc"
 	shareDenom := "vshare"
 	const parked = 4_242
 

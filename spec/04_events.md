@@ -7,6 +7,7 @@ This document describes all events emitted by the `x/vault` module and how to us
 <!-- TOC -->
 - [Lifecycle](#lifecycle)
   - [EventVaultCreated](#eventvaultcreated)
+  - [EventShareMarkerAdopted](#eventsharemarkeradopted)
   - [EventVaultPaused](#eventvaultpaused)
   - [EventVaultUnpaused](#eventvaultunpaused)
   - [EventAssetManagerSet](#eventassetmanagerset)
@@ -63,6 +64,18 @@ Emitted when a vault is created.
 * `admin` — vault admin
 * `share_denom` — vault share token denom
 * `underlying_asset` — base collateral denom
+
+---
+
+### EventShareMarkerAdopted
+
+Emitted when `CreateVault` adopts a share marker created in advance, replacing its grants and settings with the vault's. Emitted before `EventVaultCreated`.
+
+**Fields**
+
+* `vault_address`: vault that adopted the marker
+* `share_denom`: denom of the adopted marker
+* `authority`: `CreateVault` signer that held admin access on the marker
 
 ---
 

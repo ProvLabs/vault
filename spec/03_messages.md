@@ -200,6 +200,7 @@ The vault is reconciled before the redemption is priced, so `min_swap_out_value`
 ## UpdateMinInterestRate
 
 Admin-only. Updates the minimum allowable annual interest rate (or disables with empty string).
+Rejected when the new minimum is above the vault's desired interest rate; raise the rate to at least the new minimum with `UpdateInterestRate` first. Both bounds are unset by default, so until the admin sets them the only limit is `MaxAbsInterestRate`.
 
 * **Request:** `MsgUpdateMinInterestRateRequest { admin, vault_address, min_rate }`
 * **Response:** `MsgUpdateMinInterestRateResponse {}`
@@ -209,6 +210,7 @@ Admin-only. Updates the minimum allowable annual interest rate (or disables with
 ## UpdateMaxInterestRate
 
 Admin-only. Updates the maximum allowable annual interest rate (or disables with empty string).
+Rejected when the new maximum is below the vault's desired interest rate; lower the rate with `UpdateInterestRate` first.
 
 * **Request:** `MsgUpdateMaxInterestRateRequest { admin, vault_address, max_rate }`
 * **Response:** `MsgUpdateMaxInterestRateResponse {}`

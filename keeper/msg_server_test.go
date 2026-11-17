@@ -2667,6 +2667,25 @@ func (s *TestSuite) TestMsgServer_UpdateMinInterestRate_Failures() {
 			expectedErrSubstrs: []string{"minimum interest rate", "greater than", "maximum"},
 		},
 		{
+			name: "min above the rate in force is rejected so tightening cannot strand an out-of-range rate",
+			setup: func() {
+				setup()
+				_, err := keeper.NewMsgServer(s.simApp.VaultKeeper).UpdateInterestRate(s.ctx, &types.MsgUpdateInterestRateRequest{
+					Authority:    admin.String(),
+					VaultAddress: vaultAddr.String(),
+					NewRate:      "0.10",
+				})
+				s.Require().NoError(err, "setting the vault interest rate to 0.10 should succeed")
+				s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
+			},
+			msg: types.MsgUpdateMinInterestRateRequest{
+				Admin:        admin.String(),
+				VaultAddress: vaultAddr.String(),
+				MinRate:      "0.20",
+			},
+			expectedErrSubstrs: []string{"desired interest rate 0.100000000000000000 is less than minimum interest rate 0.200000000000000000"},
+		},
+		{
 			name:  "min below negative absolute ceiling is rejected",
 			setup: setup,
 			msg: types.MsgUpdateMinInterestRateRequest{
@@ -2857,6 +2876,25 @@ func (s *TestSuite) TestMsgServer_UpdateMaxInterestRate_Failures() {
 				"cannot be greater than",
 				"maximum interest rate",
 			},
+		},
+		{
+			name: "max below the rate in force is rejected so tightening cannot strand an out-of-range rate",
+			setup: func() {
+				baseSetup()
+				_, err := keeper.NewMsgServer(s.simApp.VaultKeeper).UpdateInterestRate(s.ctx, &types.MsgUpdateInterestRateRequest{
+					Authority:    admin.String(),
+					VaultAddress: vaultAddr.String(),
+					NewRate:      "0.10",
+				})
+				s.Require().NoError(err, "setting the vault interest rate to 0.10 should succeed")
+				s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
+			},
+			msg: types.MsgUpdateMaxInterestRateRequest{
+				Admin:        admin.String(),
+				VaultAddress: vaultAddr.String(),
+				MaxRate:      "0.05",
+			},
+			expectedErrSubstrs: []string{"desired interest rate 0.100000000000000000 is greater than maximum interest rate 0.050000000000000000"},
 		},
 		{
 			name:  "max above absolute ceiling is rejected",

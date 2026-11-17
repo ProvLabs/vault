@@ -130,6 +130,8 @@ Bridging lets vault shares move across chains. The on-chain accounting model and
 
 - **Trust boundary (accepted assumption).** Both handlers are gated solely on the configured `bridge_address`; there is **no on-chain reconciliation** that a local mint corresponds to a genuine remote burn (or vice versa). Keeping the local/remote split honest is the responsibility of the off-chain bridge operator. A compromised or dishonest bridge key could mint local supply up to `total_shares` without real remote backing; this is bounded by `total_shares` (it can never inflate beyond the supply-of-record or move NAV per share) and is an accepted operator-trust assumption, not an on-chain accounting flaw.
 
+- **The bridge operator handles duplicates.** Bridge mints and burns carry no remote-event ID, so the chain cannot tell a resubmitted event from a new one. A duplicate does not change vault assets, `total_shares`, or NAV per share: mints go to the bridge address and burns come from it. A duplicate mint does use up shared mint capacity, so other bridge-ins can fail until the operator burns the extra shares.
+
 - **Containment: the bridge is inside the pause circuit breaker.** Bridge mint/burn are value-touching paths, so they are gated on `!vault.Paused` exactly like `SwapIn` and `SwapOut`. An operator responding to a suspected bridge compromise therefore has three levers, any one of which stops mint/burn:
 
   1. **`PauseVault`** — the fastest and broadest lever. It stops the bridge along with all user flow and freezes valuation at `PausedBalance`. Available to the admin, the asset manager, or the NAV authority. Because it is the widest response, it is the correct first move when the nature of the incident is still unknown.
@@ -148,13 +150,12 @@ Vaults can take in **external assets** beyond the underlying asset, settling the
 
 Each vault carries its own table of price entries, one per asset denom. An entry records `price` (a coin in the vault's underlying asset) for `volume` units of the denom; the per-unit value is `price / volume`, kept as an exact fraction. The valuation engine converts denoms **exclusively** through this table — no oracle or marker-module reads happen at valuation time, so pricing is deterministic and admin-auditable.
 
-Entries are written by three paths:
+Entries are written by two paths:
 
 1. **NAV authority updates** — the configured `nav_authority` (the admin when unset) maintains entries via `UpdateVaultNAV`, and revokes entries for denoms the vault does not hold via `RemoveVaultNAV`. This is the only path that sets a price. Repricing a denom the vault **holds** requires the vault to be paused, since a held asset's price step moves the share price and a live vault would let a user swap in ahead of the step and out after it. The authority can open and close that pause window itself: it may sign `PauseVault`, and `RepriceVault` applies a batch of restatements and unpauses in one state transition, so a routine repricing cadence takes two messages from one role rather than a hand-off. That self-resume covers only a strict pause the current NAV authority took itself; an operator, forced, or automatic pause still needs the admin or asset manager to unpause.
 2. **Settlements** — `AcceptAsset` trades only at the price already recorded for the denom, so it never writes an entry. It removes one when an outbound settlement drains the denom from the principal.
 
 An entry may exist for a denom the vault does not hold. Total vault value is computed by valuing held balances against the table, so an unheld denom's entry contributes nothing until the asset arrives. That is what makes pre-pricing meaningful: the table doubles as the list of assets the vault is authorized to acquire, and at what price. It is also why pricing an unheld denom needs no pause, while repricing a held one does.
-3. **Migration seeding** — a one-time upgrade migration seeded entries from existing marker-module NAVs.
 
 Entries stay **internal to the vault**. A vault does not own the assets it prices, so an asset price is never mirrored into that asset's marker-module NAV records, where it would compete with prices set by the marker's own administrators. Only the vault's own share denom gets a published marker NAV, written by the reconciler. The vault never reads marker NAVs back either — the internal table is authoritative in both directions.
 

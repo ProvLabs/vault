@@ -248,7 +248,7 @@ Validation deliberately does not require that *every* vault with an open accrual
 
 ### State Migration (v1 → v2)
 
-The module's consensus version 1→2 migration flattens any pre-existing mixed-denom vaults into the single-denom model. For each vault it sets `payment_denom = underlying_asset`, re-denominates `outstanding_aum_fee` into the underlying asset, and defaults `nav_authority` to the admin when unset; it also rewrites any pending swap-out's redeem denom to the owning vault's underlying asset. No funds move and no accounts are deleted.
+The module's consensus version 1→2 migration flattens any pre-existing mixed-denom vaults into the single-denom model. For each vault it sets `payment_denom = underlying_asset`, re-denominates `outstanding_aum_fee` into the underlying asset (a foreign-denom fee with no internal NAV price is zeroed with an error-level log instead, and the internal NAV table does not exist at v1, so on a real upgrade any non-zero foreign-denom fee is zeroed), and defaults `nav_authority` to the admin when unset; it also rewrites any pending swap-out's redeem denom to the owning vault's underlying asset. No funds move and no accounts are deleted.
 
 ### State Migration (v2 → v3)
 

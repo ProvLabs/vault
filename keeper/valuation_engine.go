@@ -170,8 +170,10 @@ func (k Keeper) ToUnderlyingAssetAmount(ctx sdk.Context, vault types.VaultAccoun
 // Gross and net are not interchangeable, and which one a caller wants is a policy decision:
 //   - The AUM fee is assessed on gross, so the fee accrues on assets under management rather
 //     than on equity that already has the fee netted out (see PerformVaultFeeTransfer).
-//   - Share pricing, share-NAV publication and interest accrual use GetNetTVV, because those
-//     must reflect equity actually owned by shareholders.
+//   - Share pricing and share-NAV publication use GetNetTVV, because those must reflect equity
+//     actually owned by shareholders.
+//   - Interest accrual uses gross, so interest is earned on assets under management rather
+//     than on equity net of the fee liability (see PerformVaultInterestTransfer).
 //   - Solvency and reserve checks use gross, since a liability owed does not change what is on
 //     hand to pay out with.
 //

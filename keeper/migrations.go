@@ -147,10 +147,10 @@ func (k Keeper) persistFlattenedVault(ctx sdk.Context, vault *types.VaultAccount
 // fee becomes the zero coin of the underlying. A non-zero fee in a foreign
 // denom is converted through the vault's internal NAV table; when no price is
 // available the fee is zeroed with an error-level log so the upgrade cannot
-// halt over an unpriceable liability (live-state analysis shows every vault's
-// outstanding fee is zero today). By construction no path fails: every outcome
-// resolves to a concrete fee value, so the only signal is whether the vault
-// was modified.
+// halt over an unpriceable liability. The NAV table does not exist at
+// ConsensusVersion 1, so the v1→v2 upgrade always zeroes. By construction no
+// path fails: every outcome resolves to a concrete fee value, so the only
+// signal is whether the vault was modified.
 func (k Keeper) normalizeOutstandingAumFee(ctx sdk.Context, vault *types.VaultAccount) bool {
 	fee := vault.OutstandingAumFee
 	if fee.Denom == vault.UnderlyingAsset && !fee.Amount.IsNil() {

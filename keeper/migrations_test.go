@@ -100,7 +100,7 @@ func (s *TestSuite) TestKeeper_MigrateFlattenMixedDenomVaults() {
 		s.Equal(before, after, "a vault already flattened must not be modified by the migration")
 	})
 
-	s.Run("non-zero outstanding AUM fee converts through the internal NAV table", func() {
+	s.Run("non-zero outstanding AUM fee converts through a NAV entry seeded outside the v1 upgrade path", func() {
 		s.SetupTest()
 		s.requireAddFinalizeAndActivateMarker(sdk.NewInt64Coin(underlying, 2_000_000), s.adminAddr)
 		s.requireAddFinalizeAndActivateMarker(sdk.NewInt64Coin(payment, 2_000_000), s.adminAddr)

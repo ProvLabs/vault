@@ -70,7 +70,7 @@ Processing model (safe “collect-then-mutate”):
    cannot be loaded is dequeued as cleanup.
 3. **For each vault**:
 
-   * Compute `periodDuration` as `timeout - PeriodStart` (fallback to `now - PeriodStart` if needed).
+   * Compute `periodDuration` as `now - PeriodStart`, the window `PerformVaultInterestTransfer` settles.
    * **Check ability to pay/refund** over `periodDuration` via `CanPayInterestDuration`.
 
      * If **insufficient** → **retire** the vault: set `current_rate = "0"` (interest disabled, desired

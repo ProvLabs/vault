@@ -810,6 +810,46 @@ func (s *TestSuite) TestKeeper_HandleVaultInterestTimeouts() {
 			},
 		},
 		{
+			name: "reserves cover the queued timeout window but not the overshoot to block time: vault retired as depleted",
+			setup: func() {
+				s.requireAddFinalizeAndActivateMarker(underlying, s.adminAddr)
+				_, err := s.k.CreateVault(s.ctx, &types.MsgCreateVaultRequest{
+					Admin:           s.adminAddr.String(),
+					ShareDenom:      shareDenom,
+					UnderlyingAsset: underlying.Denom,
+				})
+				s.Require().NoError(err, "overshoot: CreateVault should not error")
+				vault, err := s.k.GetVault(s.ctx, vaultAddr)
+				s.Require().NoError(err, "overshoot: GetVault should not error")
+				vault.CurrentInterestRate = "0.25"
+				vault.DesiredInterestRate = "0.25"
+				vault.PeriodStart = twoMonthsAgo
+				vault.FeePeriodStart = twoMonthsAgo
+				s.k.AuthKeeper.SetAccount(s.ctx, vault)
+
+				queuedTimeout := testBlockTime.Add(-time.Minute).Unix()
+				interestOverQueuedWindow, err := interest.CalculateInterestEarnedDec(underlying, "0.25", queuedTimeout-twoMonthsAgo)
+				s.Require().NoError(err, "overshoot: interest over the queued timeout window should calculate")
+				interestOverAppliedWindow, err := interest.CalculateInterestEarnedDec(underlying, "0.25", testBlockTime.Unix()-twoMonthsAgo)
+				s.Require().NoError(err, "overshoot: interest over the applied window should calculate")
+				reserves := sdk.NewCoin(underlying.Denom, interestOverQueuedWindow.TruncateInt())
+				s.Require().True(reserves.Amount.LT(interestOverAppliedWindow.TruncateInt()), "overshoot: reserves %s must fall short of the applied window interest %s", reserves, interestOverAppliedWindow)
+
+				s.Require().NoError(FundAccount(s.ctx, s.simApp, vaultAddr, sdk.NewCoins(reserves)), "overshoot: funding vault reserves should not error")
+				s.Require().NoError(FundAccount(s.ctx, s.simApp, markerAddr, sdk.NewCoins(underlying)), "overshoot: funding marker account should not error")
+				s.Require().NoError(s.k.PayoutTimeoutQueue.Enqueue(s.ctx, queuedTimeout, vault.GetAddress()), "overshoot: enqueuing payout timeout should not error")
+				s.ctx = s.ctx.WithBlockTime(testBlockTime).WithEventManager(sdk.NewEventManager())
+			},
+			expectRate: types.ZeroInterestRate,
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventVaultInterestChange",
+					sdk.NewAttribute("current_rate", types.ZeroInterestRate),
+					sdk.NewAttribute("desired_rate", "0.25"),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
 			name: "paused vault is not reconciled and is dequeued",
 			setup: func() {
 				s.requireAddFinalizeAndActivateMarker(underlying, s.adminAddr)

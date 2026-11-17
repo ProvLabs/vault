@@ -109,6 +109,14 @@ func interestPeriodElapsed(vault *types.VaultAccount, blockTime int64) bool {
 	return vault.PeriodStart != 0 && blockTime > vault.PeriodStart
 }
 
+// appliedInterestWindow returns the seconds of interest PerformVaultInterestTransfer settles at blockTime.
+//
+// The payout timeout forecast must use this window rather than the queued timeout, because a due
+// timeout is processed on the first block at or after it and the extra seconds are also paid.
+func appliedInterestWindow(vault *types.VaultAccount, blockTime int64) int64 {
+	return blockTime - vault.PeriodStart
+}
+
 // feePeriodElapsed reports whether an AUM fee accrual is due for the vault at blockTime.
 func feePeriodElapsed(vault *types.VaultAccount, blockTime int64) bool {
 	return vault.FeePeriodStart != 0 && blockTime > vault.FeePeriodStart
@@ -716,12 +724,7 @@ func (k Keeper) handleVaultInterestTimeouts(ctx sdk.Context, limit int) error {
 			continue
 		}
 
-		periodDuration := timeoutUnix - vault.PeriodStart
-		if periodDuration < 0 {
-			periodDuration = now - vault.PeriodStart
-		}
-
-		canPay, err := k.CanPayInterestDuration(ctx, vault, periodDuration)
+		canPay, err := k.CanPayInterestDuration(ctx, vault, appliedInterestWindow(vault, now))
 		if err != nil {
 			k.getLogger(ctx).Error("failed to check payout ability, rescheduling", "vault", addr.String(), "err", err)
 			k.reschedulePayoutTimeout(ctx, vault, timeoutUnix)

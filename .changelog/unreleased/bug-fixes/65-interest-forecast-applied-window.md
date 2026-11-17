@@ -1,0 +1,1 @@
+* Forecast payout timeout interest affordability over the window `PerformVaultInterestTransfer` applies, so a block landing after the timeout cannot pass the forecast and then fail the transfer [#65](https://github.com/provlabs/vault/issues/65).

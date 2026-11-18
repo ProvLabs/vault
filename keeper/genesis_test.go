@@ -141,6 +141,7 @@ func (s *TestSuite) TestVaultGenesis_RoundTrip_FeeTimeoutAndParams() {
 	params := types.Params{
 		TechFeeAddress:    aumFeeAddress.String(),
 		DefaultAumFeeBips: 100,
+		MaxAumFeeBips:     100,
 	}
 
 	genesis := &types.GenesisState{
@@ -184,6 +185,15 @@ func (s *TestSuite) TestVaultGenesis_Params_RoundTrip() {
 			params: types.Params{
 				TechFeeAddress:    techFeeAddress.String(),
 				DefaultAumFeeBips: 100,
+				MaxAumFeeBips:     100,
+			},
+		},
+		{
+			name: "a max aum fee cap above the default should survive export and re-import",
+			params: types.Params{
+				TechFeeAddress:    techFeeAddress.String(),
+				DefaultAumFeeBips: 15,
+				MaxAumFeeBips:     250,
 			},
 		},
 		{
@@ -196,6 +206,7 @@ func (s *TestSuite) TestVaultGenesis_Params_RoundTrip() {
 				TechFeeAddress:       techFeeAddress.String(),
 				DefaultAumFeeBips:    100,
 				GovOnlyVaultCreation: true,
+				MaxAumFeeBips:        100,
 			},
 		},
 	}

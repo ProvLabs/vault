@@ -518,8 +518,8 @@ func (m MsgUpdateVaultAUMFeeBipsRequest) ValidateBasic() error {
 	if _, err := sdk.AccAddressFromBech32(m.VaultAddress); err != nil {
 		return fmt.Errorf("invalid vault address: %q: %w", m.VaultAddress, err)
 	}
-	if m.AumFeeBips > 10_000 {
-		return fmt.Errorf("invalid AUM fee bips: %d (max 10000)", m.AumFeeBips)
+	if m.AumFeeBips > AbsoluteMaxAumFeeBips {
+		return fmt.Errorf("invalid AUM fee bips: %d (max %d)", m.AumFeeBips, AbsoluteMaxAumFeeBips)
 	}
 	return nil
 }

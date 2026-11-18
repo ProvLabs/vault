@@ -6276,6 +6276,72 @@ func (s *TestSuite) TestMsgServer_UpdateVaultAUMFeeBips() {
 			},
 			expectedErrSubstrs: []string{"invalid AUM fee bips"},
 		},
+		{
+			name:  "happy path - bips equal to max_aum_fee_bips is accepted",
+			setup: setup,
+			msg: types.MsgUpdateVaultAUMFeeBipsRequest{
+				Authority:    techFeeAddr.String(),
+				VaultAddress: vaultAddr.String(),
+				AumFeeBips:   types.DefaultMaxAumFeeBips,
+			},
+			postCheckArgs: postCheckArgs{
+				VaultAddress:    vaultAddr,
+				ExpectedEnabled: types.DefaultMaxAumFeeBips,
+			},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventVaultAUMFeeBipsUpdated",
+					sdk.NewAttribute("aum_fee_bips", "100"),
+					sdk.NewAttribute("authority", techFeeAddr.String()),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
+			name:  "failure - bips above max_aum_fee_bips is rejected",
+			setup: setup,
+			msg: types.MsgUpdateVaultAUMFeeBipsRequest{
+				Authority:    techFeeAddr.String(),
+				VaultAddress: vaultAddr.String(),
+				AumFeeBips:   types.DefaultMaxAumFeeBips + 1,
+			},
+			expectedErrSubstrs: []string{"invalid AUM fee bips: 101 exceeds max_aum_fee_bips 100"},
+		},
+		{
+			name: "happy path - vault grandfathered above the cap can be lowered under it",
+			setup: func() {
+				setup()
+				s.setVaultAumFeeBips(vaultAddr, 500)
+			},
+			msg: types.MsgUpdateVaultAUMFeeBipsRequest{
+				Authority:    techFeeAddr.String(),
+				VaultAddress: vaultAddr.String(),
+				AumFeeBips:   50,
+			},
+			postCheckArgs: postCheckArgs{
+				VaultAddress:    vaultAddr,
+				ExpectedEnabled: 50,
+			},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventVaultAUMFeeBipsUpdated",
+					sdk.NewAttribute("aum_fee_bips", "50"),
+					sdk.NewAttribute("authority", techFeeAddr.String()),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
+			name: "failure - vault grandfathered above the cap cannot be raised further",
+			setup: func() {
+				setup()
+				s.setVaultAumFeeBips(vaultAddr, 500)
+			},
+			msg: types.MsgUpdateVaultAUMFeeBipsRequest{
+				Authority:    techFeeAddr.String(),
+				VaultAddress: vaultAddr.String(),
+				AumFeeBips:   600,
+			},
+			expectedErrSubstrs: []string{"invalid AUM fee bips: 600 exceeds max_aum_fee_bips 100"},
+		},
 	}
 
 	for _, tt := range tests {

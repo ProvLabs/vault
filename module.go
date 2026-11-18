@@ -583,7 +583,7 @@ func (AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Alias:     []string{"up"},
 					Short:     "Update module parameters",
 					Long:      "Update the module-level parameters. Requires governance authority.",
-					Example:   fmt.Sprintf("%s update-params %s '{\"tech_fee_address\":\"%s\",\"default_aum_fee_bips\":15}'", txStart, exampleAuthorityAddr, exampleAuthorityAddr),
+					Example:   fmt.Sprintf("%s update-params %s '{\"tech_fee_address\":\"%s\",\"default_aum_fee_bips\":15,\"max_aum_fee_bips\":100}'", txStart, exampleAuthorityAddr, exampleAuthorityAddr),
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{
 						{ProtoField: fieldAuthority},
 						{ProtoField: "params"},

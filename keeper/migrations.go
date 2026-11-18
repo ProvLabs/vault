@@ -343,3 +343,29 @@ func (k Keeper) migrateEnableGovOnlyVaultCreation(ctx sdk.Context) error {
 
 	return nil
 }
+
+// migrateSeedMaxAumFeeBips sets the max_aum_fee_bips param, which reads as zero on a chain that
+// predates it, to DefaultMaxAumFeeBips or to default_aum_fee_bips when that is higher, so the
+// stored params stay valid. A chain with no stored params gets the defaults. Vault fee rates are
+// left unchanged. Idempotent.
+func (k Keeper) migrateSeedMaxAumFeeBips(ctx sdk.Context) error {
+	params, err := k.Params.Get(ctx)
+	switch {
+	case errors.Is(err, collections.ErrNotFound):
+		params = types.DefaultParams()
+	case err != nil:
+		return fmt.Errorf("failed to retrieve params: %w", err)
+	case params.MaxAumFeeBips != 0:
+		return nil
+	default:
+		params.MaxAumFeeBips = max(types.DefaultMaxAumFeeBips, params.DefaultAumFeeBips)
+	}
+
+	if err := k.Params.Set(ctx, params); err != nil {
+		return fmt.Errorf("failed to persist max aum fee bips param: %w", err)
+	}
+
+	k.getLogger(ctx).Info("seeded max aum fee bips param", "max_aum_fee_bips", params.MaxAumFeeBips)
+
+	return nil
+}

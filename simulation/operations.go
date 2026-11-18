@@ -1141,13 +1141,15 @@ func SimulateMsgUpdateParams(k keeper.Keeper) simtypes.Operation {
 		}
 
 		techFeeAddr := accs[r.Intn(len(accs))].Address
-		defaultBips := uint32(r.Intn(1001))
+		maxBips := uint32(r.Intn(1001))
+		defaultBips := uint32(r.Intn(int(maxBips) + 1))
 
 		msg := &types.MsgUpdateParamsRequest{
 			Authority: k.GetAuthorityString(),
 			Params: types.Params{
 				TechFeeAddress:    techFeeAddr.String(),
 				DefaultAumFeeBips: defaultBips,
+				MaxAumFeeBips:     maxBips,
 			},
 		}
 
@@ -1188,7 +1190,7 @@ func SimulateMsgUpdateVaultAUMFeeBips(k keeper.Keeper) simtypes.Operation {
 		msg := &types.MsgUpdateVaultAUMFeeBipsRequest{
 			Authority:    authority.String(),
 			VaultAddress: vault.GetAddress().String(),
-			AumFeeBips:   uint32(r.Intn(1001)),
+			AumFeeBips:   uint32(r.Intn(int(params.MaxAumFeeBips) + 1)),
 		}
 
 		handler := keeper.NewMsgServer(&k)

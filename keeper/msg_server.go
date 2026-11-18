@@ -912,8 +912,8 @@ func (k msgServer) UpdateVaultAUMFeeBips(goCtx context.Context, msg *types.MsgUp
 		return nil, fmt.Errorf("unauthorized: %s is not the tech fee address", msg.Authority)
 	}
 
-	if msg.AumFeeBips > 10_000 {
-		return nil, fmt.Errorf("invalid AUM fee bips: %d (max 10000)", msg.AumFeeBips)
+	if msg.AumFeeBips > params.MaxAumFeeBips {
+		return nil, fmt.Errorf("invalid AUM fee bips: %d exceeds max_aum_fee_bips %d", msg.AumFeeBips, params.MaxAumFeeBips)
 	}
 
 	if err := k.Keeper.UpdateVaultAUMFeeBips(ctx, vault, msg.AumFeeBips, msg.Authority); err != nil {

@@ -88,7 +88,7 @@ The keeper ties together state management, account operations, marker integratio
 - **ReconcileVault**: ensures accrued interest is applied and AUM fees are collected before any balance-changing action.
 - **Positive Interest**: paid from vault reserves into the principal marker.
 - **Negative Interest**: refunded from the principal marker into reserves, capped by available funds.
-- **AUM Technology Fee**: 15 bps annual fee collected from the principal marker into the configured ProvLabs collection address. A fee the vault cannot pay or transfer stays in `outstanding_aum_fee` and is retried on the next reconciliation; it never fails reconciliation. The liability is capped at the vault's gross TVV, so the collection address can never be owed more than the vault holds.
+- **AUM Technology Fee**: 15 bps annual fee collected from the principal marker into the configured ProvLabs collection address. The tech fee address may change a vault's rate with `UpdateVaultAUMFeeBips`, but only up to the governance-set `max_aum_fee_bips` param (100 bps by default); a vault already above a lowered cap keeps its rate until the tech fee address lowers it. A fee the vault cannot pay or transfer stays in `outstanding_aum_fee` and is retried on the next reconciliation; it never fails reconciliation. The liability is capped at the vault's gross TVV, so the collection address can never be owed more than the vault holds.
 - **Rate Controls**: vaults have configurable current/desired rates, and optional min/max bounds.
 - **Queues**: vaults rotate between verification, interest timeout, and fee timeout queues to forecast payout ability and auto-reconcile state periodically.
 

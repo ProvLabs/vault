@@ -17,14 +17,16 @@ func RandomizedGenState(simState *module.SimulationState) {
 		techFeeAddr = simState.Accounts[simState.Rand.Intn(len(simState.Accounts))].Address
 	}
 
+	maxAumFeeBips := uint32(simState.Rand.Intn(1001))
 	vaultGenesis := types.GenesisState{
 		Vaults:              []types.VaultAccount{},
 		PayoutTimeoutQueue:  []types.QueueEntry{},
 		PendingSwapOutQueue: types.PendingSwapOutQueue{},
 		Params: types.Params{
 			TechFeeAddress:       techFeeAddr.String(),
-			DefaultAumFeeBips:    uint32(simState.Rand.Intn(1001)), // 0 to 1000 bips
+			DefaultAumFeeBips:    uint32(simState.Rand.Intn(int(maxAumFeeBips) + 1)),
 			GovOnlyVaultCreation: simState.Rand.Intn(2) == 0,
+			MaxAumFeeBips:        maxAumFeeBips,
 		},
 	}
 

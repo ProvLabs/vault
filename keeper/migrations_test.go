@@ -906,3 +906,73 @@ func (s *TestSuite) TestMigrate2to3_GrandfathersATableOverTheCap() {
 	s.Require().Equal(overCap-1, count,
 		"pruning an entry must walk an over-cap vault back toward the cap")
 }
+
+func (s *TestSuite) TestKeeper_MigrateSeedMaxAumFeeBips() {
+	shareDenom := "seedcap.shares"
+	underlyingDenom := "seedcap.underlying"
+	grandfatheredVaultBips := uint32(500)
+
+	tests := []struct {
+		name                string
+		setup               func()
+		expectedMaxBips     uint32
+		expectedDefaultBips uint32
+	}{
+		{
+			name:                "params stored without the cap, as an upgrading chain has them, are seeded at the default cap",
+			setup:               func() { s.setAumFeeParams(types.DefaultAumFeeBips, 0) },
+			expectedMaxBips:     types.DefaultMaxAumFeeBips,
+			expectedDefaultBips: types.DefaultAumFeeBips,
+		},
+		{
+			name:                "a default fee above the default cap seeds the cap at that default so params stay valid",
+			setup:               func() { s.setAumFeeParams(250, 0) },
+			expectedMaxBips:     250,
+			expectedDefaultBips: 250,
+		},
+		{
+			name:                "a cap already set by governance is left unchanged",
+			setup:               func() { s.setAumFeeParams(10, 40) },
+			expectedMaxBips:     40,
+			expectedDefaultBips: 10,
+		},
+		{
+			name: "no params stored at all are seeded with the defaults",
+			setup: func() {
+				s.Require().NoError(s.k.Params.Remove(s.ctx), "failed to clear stored params")
+			},
+			expectedMaxBips:     types.DefaultMaxAumFeeBips,
+			expectedDefaultBips: types.DefaultAumFeeBips,
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			vaultAddr := s.CreateAndActivateVault(s.adminAddr, shareDenom, underlyingDenom)
+			s.setVaultAumFeeBips(vaultAddr, grandfatheredVaultBips)
+			tc.setup()
+
+			migrator := keeper.NewMigrator(s.simApp.VaultKeeper)
+			s.Require().NoError(migrator.Migrate3to4(s.ctx), "3->4 migration should succeed")
+			s.assertAumFeeParamsAfterMigration(tc.expectedDefaultBips, tc.expectedMaxBips)
+
+			s.Require().NoError(migrator.Migrate3to4(s.ctx), "the 3->4 migration should be idempotent across retries")
+			s.assertAumFeeParamsAfterMigration(tc.expectedDefaultBips, tc.expectedMaxBips)
+
+			vault, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "failed to get vault %s after the 3->4 migration", vaultAddr)
+			s.Assert().Equal(grandfatheredVaultBips, vault.AumFeeBips, "the 3->4 migration must not change a vault's aum_fee_bips even when it is above the seeded cap")
+		})
+	}
+}
+
+// assertAumFeeParamsAfterMigration checks the stored AUM fee params are the expected values and still validate.
+func (s *TestSuite) assertAumFeeParamsAfterMigration(expectedDefaultBips, expectedMaxBips uint32) {
+	s.T().Helper()
+	params, err := s.k.Params.Get(s.ctx)
+	s.Require().NoError(err, "params should be readable after the 3->4 migration")
+	s.Assert().Equal(expectedMaxBips, params.MaxAumFeeBips, "max_aum_fee_bips after the 3->4 migration")
+	s.Assert().Equal(expectedDefaultBips, params.DefaultAumFeeBips, "default_aum_fee_bips must not change in the 3->4 migration")
+	s.Assert().NoError(params.Validate(), "params after the 3->4 migration must pass validation")
+}

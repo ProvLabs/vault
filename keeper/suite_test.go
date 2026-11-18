@@ -1001,6 +1001,23 @@ func (s *TestSuite) SetGovOnlyVaultCreation(govOnly bool) {
 	s.Require().NoError(s.k.Params.Set(s.ctx, params), "failed to set gov_only_vault_creation to %t", govOnly)
 }
 
+// setAumFeeParams overwrites the module's default_aum_fee_bips and max_aum_fee_bips params without validation.
+func (s *TestSuite) setAumFeeParams(defaultAumFeeBips, maxAumFeeBips uint32) {
+	params, err := s.k.Params.Get(s.ctx)
+	s.Require().NoError(err, "failed to read params before setting default %d and max %d aum fee bips", defaultAumFeeBips, maxAumFeeBips)
+	params.DefaultAumFeeBips = defaultAumFeeBips
+	params.MaxAumFeeBips = maxAumFeeBips
+	s.Require().NoError(s.k.Params.Set(s.ctx, params), "failed to set default %d and max %d aum fee bips", defaultAumFeeBips, maxAumFeeBips)
+}
+
+// setVaultAumFeeBips writes a vault's aum_fee_bips directly, bypassing the max_aum_fee_bips check.
+func (s *TestSuite) setVaultAumFeeBips(vaultAddr sdk.AccAddress, bips uint32) {
+	vault, err := s.k.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "failed to get vault %s before setting aum fee bips to %d", vaultAddr, bips)
+	vault.AumFeeBips = bips
+	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+}
+
 // FundMarker mints and sends the provided coins to the marker account associated with the share denom.
 func (s *TestSuite) FundMarker(shareDenom string, coins sdk.Coins) {
 	markerAddr := markertypes.MustGetMarkerAddress(shareDenom)

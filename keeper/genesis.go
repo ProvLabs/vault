@@ -30,6 +30,7 @@ func (k Keeper) InitGenesis(ctx sdk.Context, genState *types.GenesisState) {
 	}
 	params.DefaultAumFeeBips = genState.Params.DefaultAumFeeBips
 	params.GovOnlyVaultCreation = genState.Params.GovOnlyVaultCreation
+	params.MaxAumFeeBips = genState.Params.MaxAumFeeBips
 
 	if err := k.Params.Set(ctx, params); err != nil {
 		panic(fmt.Errorf("failed to set params: %w", err))

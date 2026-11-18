@@ -327,7 +327,7 @@ func (v VaultAccount) Validate() error {
 	if v.FeePeriodTimeout < 0 {
 		return fmt.Errorf("fee period timeout cannot be negative: %d", v.FeePeriodTimeout)
 	}
-	if v.AumFeeBips > 10_000 {
+	if v.AumFeeBips > AbsoluteMaxAumFeeBips {
 		return fmt.Errorf("AUM fee bips cannot exceed 10,000: %d", v.AumFeeBips)
 	}
 

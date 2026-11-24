@@ -326,7 +326,16 @@ func randomizeSwapLimits(r *rand.Rand, msg *types.MsgCreateVaultRequest) {
 // AddProposedShareMarker creates a Proposed, deposit-protected coin marker for denom managed by manager,
 // with delete access for manager plus grants, as an account sending MsgAddMarkerRequest could.
 func AddProposedShareMarker(ctx sdk.Context, mk markerkeeper.Keeper, denom string, manager sdk.AccAddress, grants ...markertypes.AccessGrant) error {
-	accessGrants := append([]markertypes.AccessGrant{{Address: manager.String(), Permissions: markertypes.AccessList{markertypes.Access_Delete}}}, grants...)
+	accessGrants := []markertypes.AccessGrant{*markertypes.NewAccessGrant(manager, markertypes.AccessList{markertypes.Access_Delete})}
+	for _, grant := range grants {
+		if grant.Address != manager.String() {
+			accessGrants = append(accessGrants, grant)
+			continue
+		}
+		if err := accessGrants[0].MergeAdd(grant); err != nil {
+			return fmt.Errorf("failed to merge manager grant on proposed share marker %s: %w", denom, err)
+		}
+	}
 	proposedMarker := markertypes.NewMarkerAccount(
 		authtypes.NewBaseAccountWithAddress(markertypes.MustGetMarkerAddress(denom)),
 		sdk.NewInt64Coin(denom, 0),

@@ -21,6 +21,7 @@ type MarkerKeeper interface {
 	TransferCoin(ctx sdk.Context, from, to, admin sdk.AccAddress, amount sdk.Coin) error
 	WithdrawCoins(ctx sdk.Context, caller sdk.AccAddress, recipient sdk.AccAddress, denom string, coins sdk.Coins) error
 	GetMarker(ctx sdk.Context, address sdk.AccAddress) (types.MarkerAccountI, error)
+	HasAccess(ctx sdk.Context, markerAddr, addr sdk.AccAddress, role types.Access) bool
 	RemoveNetAssetValues(ctx sdk.Context, markerAddr sdk.AccAddress)
 	ClearSendDeny(ctx sdk.Context, markerAddr sdk.AccAddress)
 	GetMarkerByDenom(ctx sdk.Context, denom string) (types.MarkerAccountI, error)

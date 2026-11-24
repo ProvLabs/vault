@@ -7,6 +7,8 @@ import (
 
 	"github.com/provlabs/vault/types"
 
+	errorsmod "cosmossdk.io/errors"
+
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
@@ -111,5 +113,5 @@ func (k *Keeper) FindVaultAccount(ctx sdk.Context, id string) (*types.VaultAccou
 		return vault, nil
 	}
 
-	return nil, fmt.Errorf("vault with id '%s' not found: %w", id, types.ErrVaultNotFound)
+	return nil, errorsmod.Wrapf(types.ErrVaultNotFound, "vault with id '%s' not found", id)
 }

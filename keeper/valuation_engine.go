@@ -29,7 +29,7 @@ var ErrInternalNAVNotFound = errors.New("internal NAV entry not found")
 var ErrInternalNAVPriceCycle = errors.New("internal NAV price chain contains a cycle")
 
 // ErrNoMaterializedTotalValue is returned for a vault with no TotalValues entry. Seeding one is
-// the job of creation, genesis import and the migration, so reaching this means the vault was
+// the job of creation and genesis import, so reaching this means the vault was
 // skipped as unvaluable by one of them. See spec/02_state.md.
 var ErrNoMaterializedTotalValue = errors.New("vault has no materialized total value")
 
@@ -223,7 +223,7 @@ func (k Keeper) storedTotalValue(ctx sdk.Context, vault types.VaultAccount) (mat
 // RecomputeTotalValue derives a vault's total value from state, stores it, and returns it.
 //
 // This is a seeding path, not a repair path available to consensus code: the walk is unbounded in
-// the number of denoms the vault prices. Callers are limited to genesis, the migration and vault
+// the number of denoms the vault prices. Callers are limited to genesis and vault
 // creation. See spec/02_state.md.
 func (k Keeper) RecomputeTotalValue(ctx sdk.Context, vault types.VaultAccount) (math.Int, error) {
 	total, err := k.WalkTotalValue(ctx, vault)
@@ -285,7 +285,7 @@ func (k Keeper) InitTotalValue(ctx sdk.Context, vault *types.VaultAccount) error
 // HydrateTotalValues derives and stores the materialized total for every vault in the lookup,
 // resolving that lookup exactly as the total-value invariant does so the two cannot disagree about
 // which vaults must end up with an entry. A vault that cannot be valued is logged and skipped,
-// because aborting an upgrade or a genesis import over one bad vault is worse; the invariant passes
+// because aborting a genesis import over one bad vault is worse; the invariant passes
 // over that vault too, having no reference of its own to compare against.
 func (k Keeper) HydrateTotalValues(ctx sdk.Context) error {
 	vaults, _, err := k.resolveVaults(ctx, "materializing total values")

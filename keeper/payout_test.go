@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	errorsmod "cosmossdk.io/errors"
 	"cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
@@ -1193,7 +1194,7 @@ func (s *TestSuite) TestKeeper_GetRefundReason() {
 	}{
 		{
 			name:           "insufficient funds is classified from the typed sdk error",
-			err:            fmt.Errorf("failed to payout assets to owner: %w", sdkerrors.ErrInsufficientFunds),
+			err:            errorsmod.Wrap(sdkerrors.ErrInsufficientFunds, "failed to payout assets to owner"),
 			expectedReason: types.RefundReasonInsufficientFunds,
 		},
 		{

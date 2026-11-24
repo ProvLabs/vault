@@ -20,36 +20,6 @@ func NewMigrator(k *Keeper) Migrator {
 	return Migrator{keeper: k}
 }
 
-// Migrate1to2 advances the vault module from ConsensusVersion 1 to 2 by
-// flattening every vault to single-denom and enabling deposit protection on
-// every vault's share marker. Both steps are idempotent across retries.
-func (m Migrator) Migrate1to2(ctx sdk.Context) error {
-	if err := m.keeper.migrateFlattenMixedDenomVaults(ctx); err != nil {
-		return fmt.Errorf("failed to flatten mixed-denom vaults: %w", err)
-	}
-	if err := m.keeper.migrateEnableMarkerDepositProtection(ctx); err != nil {
-		return fmt.Errorf("failed to enable marker deposit protection: %w", err)
-	}
-	return nil
-}
-
-// Migrate2to3 advances the vault module from ConsensusVersion 2 to 3 by enabling the
-// gov_only_vault_creation param on mainnet, materializing every vault's total value, and deriving
-// the NAV entry count MaxVaultNAVEntries is enforced against. The steps are independent and share
-// a version because none of them has been released.
-func (m Migrator) Migrate2to3(ctx sdk.Context) error {
-	if err := m.keeper.migrateEnableGovOnlyVaultCreation(ctx); err != nil {
-		return fmt.Errorf("failed to enable gov-only vault creation: %w", err)
-	}
-	if err := m.keeper.HydrateTotalValues(ctx); err != nil {
-		return fmt.Errorf("failed to seed vault total values: %w", err)
-	}
-	if err := m.keeper.rebuildNAVCounts(ctx); err != nil {
-		return fmt.Errorf("failed to seed vault nav entry counts: %w", err)
-	}
-	return nil
-}
-
 // Migrate3to4 advances the vault module from ConsensusVersion 3 to 4 by normalizing the
 // legacy empty accrual remainder fields on every VaultAccount to an explicit zero and seeding
 // the max_aum_fee_bips param.

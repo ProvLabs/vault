@@ -31,7 +31,7 @@ const MaxRepriceBatchSize = 1_000
 
 // MaxVaultNAVEntries bounds how many denoms a single vault may price. No metered path walks the
 // table, so the cap is not a gas bound: it sizes the un-metered walks that remain — genesis
-// import, the v2→v3 migration and the total-value invariant. A full table exceeds
+// import and the total-value invariant. A full table exceeds
 // MaxRepriceBatchSize, so restating one spans two batches. See spec/02_state.md.
 const MaxVaultNAVEntries = 2_000
 

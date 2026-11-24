@@ -217,10 +217,10 @@ func (k *Keeper) releaseNAVEntry(ctx sdk.Context, vaultAddr sdk.AccAddress) erro
 	return nil
 }
 
-// rebuildNAVCounts derives every vault's NAV entry count from the NAV table itself. It backs both
-// genesis import and the migration that introduced the count, neither of which can trust a stored
-// value. A table already over the cap is recorded as-is and logged, so an import or upgrade never
-// fails over pre-existing state; that vault prices no new denoms until it falls back under the cap.
+// rebuildNAVCounts derives every vault's NAV entry count from the NAV table itself. It backs
+// genesis import, which cannot trust a stored value. A table already over the cap is recorded
+// as-is and logged, so an import never fails over pre-existing state; that vault prices no new
+// denoms until it falls back under the cap.
 func (k Keeper) rebuildNAVCounts(ctx sdk.Context) error {
 	if err := k.NAVCounts.Clear(ctx, nil); err != nil {
 		return fmt.Errorf("failed to clear vault NAV entry counts: %w", err)

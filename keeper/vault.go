@@ -297,7 +297,7 @@ func (k *Keeper) adoptShareMarker(ctx sdk.Context, existing markertypes.MarkerAc
 	if err != nil {
 		return fmt.Errorf("failed to parse vault creation signer %q: %w", signer, err)
 	}
-	if !existing.AddressHasAccess(signerAddr, markertypes.Access_Admin) {
+	if !k.MarkerKeeper.HasAccess(ctx, existing.GetAddress(), signerAddr, markertypes.Access_Admin) {
 		return fmt.Errorf("signer %s does not have admin access on proposed share marker %q", signer, existing.GetDenom())
 	}
 	if err = shareMarker.SetAccountNumber(existing.GetAccountNumber()); err != nil {

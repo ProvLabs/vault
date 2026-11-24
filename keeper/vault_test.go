@@ -62,7 +62,7 @@ func (s *TestSuite) TestCreateVault_ShareMarkerDepositProtection() {
 	}
 	for _, tc := range cases {
 		s.Run(tc.name, func() {
-			s.True(marker.AddressHasAccess(vault.GetAddress(), tc.access), "vault address must hold %s on share marker %s", tc.access, share)
+			s.True(s.simApp.MarkerKeeper.HasAccess(s.ctx, marker.GetAddress(), vault.GetAddress(), tc.access), "vault address must hold %s on share marker %s", tc.access, share)
 		})
 	}
 }

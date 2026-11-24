@@ -38,7 +38,7 @@ func (s *TestSuite) TestMsgServer_CreateVault() {
 		postCheck: func(msg *types.MsgCreateVaultRequest, postCheckArgs postCheckArgs) {
 			markerAddr := markertypes.MustGetMarkerAddress(postCheckArgs.ShareDenom)
 
-			marker, err := s.simApp.MarkerKeeper.GetMarker(s.ctx, markerAddr)
+			marker, err := s.simApp.MarkerKeeper.GetMarkerWithPerms(s.ctx, markerAddr)
 			s.Require().NoError(err, "failed to get marker for share denom %s", postCheckArgs.ShareDenom)
 
 			s.EqualValues(0, marker.GetSupply().Amount.Int64(), "vault marker supply mismatch for share denom %s", postCheckArgs.ShareDenom)
@@ -4308,15 +4308,9 @@ func (s *TestSuite) TestMsgServer_WithdrawPrincipalFunds_Failures() {
 		})
 		s.Require().NoError(err, "failed to create vault for send-fails case")
 
-		m, err := s.simApp.MarkerKeeper.GetMarkerByDenom(s.ctx, share)
-		s.Require().NoError(err, "failed to get share marker to grant withdraw")
-		mk := m.(*markertypes.MarkerAccount)
 		// admin is granted Withdraw on the VAULT'S share marker, but still lacks permission on the receipt underlying marker.
-		mk.AccessControl = append(mk.AccessControl, markertypes.AccessGrant{
-			Address:     admin.String(),
-			Permissions: []markertypes.Access{markertypes.Access_Withdraw},
-		})
-		s.simApp.MarkerKeeper.SetMarker(s.ctx, mk)
+		s.Require().NoError(s.simApp.MarkerKeeper.SetAccess(s.ctx, shareMarkerAddr, admin, markertypes.AccessList{markertypes.Access_Withdraw}),
+			"failed to grant admin withdraw access on share marker %s", share)
 
 		err = FundAccount(markertypes.WithBypass(s.ctx), s.simApp, shareMarkerAddr, sdk.NewCoins(amountReceipt))
 		s.Require().NoError(err, "failed to fund share marker account with receipt token for send-fails case")

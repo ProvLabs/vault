@@ -32,23 +32,12 @@ import (
 
 // ConsensusVersion defines the current x/vault module consensus version.
 //
-// Bumped from 1 to 2 to accompany Migrator.Migrate1to2, which flattens every
-// vault to single-denom on its underlying asset (defaulting nav_authority to the
-// vault admin) and enables deposit protection when a vault's share marker can be loaded.
-//
-// Bumped from 2 to 3 to accompany Migrator.Migrate2to3, which enables the
-// gov_only_vault_creation param on mainnet and materializes every vault's total
-// value. The materialized total is new module state that the total-value invariant
-// requires to be present, so it has to be seeded at upgrade time rather than left
-// to the lazy repair in GetTVV.
-//
 // Bumped from 3 to 4 to accompany Migrator.Migrate3to4, which normalizes the
 // legacy empty InterestRemainder and FeeRemainder fields on every VaultAccount
 // to an explicit zero for the accrual dust carry.
 //
-// A handler per step is registered in RegisterServices so the SDK module manager
-// can drive the migrations via RunMigrations when an upstream upgrade handler
-// advances the chain.
+// RegisterServices registers a handler from version 3 only. A chain below
+// version 3 has to upgrade through v1.2.4, the last release carrying the earlier handlers.
 const ConsensusVersion = 4
 
 var (
@@ -172,12 +161,6 @@ func (m AppModule) RegisterServices(cfg module.Configurator) {
 	types.RegisterQueryServer(cfg.QueryServer(), keeper.NewQueryServer(m.keeper))
 
 	migrator := keeper.NewMigrator(m.keeper)
-	if err := cfg.RegisterMigration(types.ModuleName, 1, migrator.Migrate1to2); err != nil {
-		panic(fmt.Sprintf("failed to register %s v1->v2 migration: %v", types.ModuleName, err))
-	}
-	if err := cfg.RegisterMigration(types.ModuleName, 2, migrator.Migrate2to3); err != nil {
-		panic(fmt.Sprintf("failed to register %s v2->v3 migration: %v", types.ModuleName, err))
-	}
 	if err := cfg.RegisterMigration(types.ModuleName, 3, migrator.Migrate3to4); err != nil {
 		panic(fmt.Sprintf("failed to register %s v3->v4 migration: %v", types.ModuleName, err))
 	}

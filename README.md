@@ -23,7 +23,7 @@ A Provenance Blockchain module for managing vaults.
 
 Before you begin, ensure you have the following installed:
 
-- [Go](https://go.dev/doc/install) (version 1.25.8 or later)
+- [Go](https://go.dev/doc/install) (version 1.27.3 or later)
 - [Buf CLI](https://buf.build/docs/installation)
 - [jq](https://jqlang.github.io/jq/download/)
 

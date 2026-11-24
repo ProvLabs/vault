@@ -268,7 +268,7 @@ func (s *TestSuite) TestCreateVault_AdoptsProposedShareMarker() {
 	vault, err := s.k.CreateVault(s.ctx, vaultAttrs{admin: proposer.String(), share: squattingShareDenom, underlying: squattingUnderlyingDenom, authority: s.adminAddr.String()})
 	s.Require().NoError(err, "CreateVault should adopt the proposed share marker %s the signer administers", squattingShareDenom)
 
-	adoptedMarker, err := s.simApp.MarkerKeeper.GetMarkerByDenom(s.ctx, squattingShareDenom)
+	adoptedMarker, err := s.simApp.MarkerKeeper.GetMarkerByDenomWithPerms(s.ctx, squattingShareDenom)
 	s.Require().NoError(err, "share marker %s should exist after adoption", squattingShareDenom)
 	s.Assert().Equal(proposedMarker.GetAccountNumber(), adoptedMarker.GetAccountNumber(), "adopted share marker should keep its account number")
 	s.Assert().Equal(markertypes.StatusActive, adoptedMarker.GetStatus(), "adopted share marker should be active")

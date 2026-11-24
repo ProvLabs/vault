@@ -93,19 +93,14 @@ func GrantWithdrawPermission(ctx context.Context, keeper markerkeeper.Keeper, de
 // GrantAccess grants specified permissions to an account for a given marker.
 func GrantAccess(ctx context.Context, keeper markerkeeper.Keeper, denom string, grantee sdk.AccAddress, _ sdk.AccAddress, access markertypes.AccessList) error {
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	m, err := keeper.GetMarker(sdkCtx, markertypes.MustGetMarkerAddress(denom))
-	if err != nil {
-		return fmt.Errorf("failed to get marker %s: %w", denom, err)
-	}
-	if m == nil {
+	if !keeper.MarkerExists(sdkCtx, denom) {
 		return fmt.Errorf("marker %s not found", denom)
 	}
 
-	if err := m.GrantAccess(markertypes.NewAccessGrant(grantee, access)); err != nil {
+	markerAddr := markertypes.MustGetMarkerAddress(denom)
+	merged := append(keeper.GetAccess(sdkCtx, markerAddr, grantee), access...)
+	if err := keeper.SetAccess(sdkCtx, markerAddr, grantee, merged); err != nil {
 		return fmt.Errorf("failed to grant access to %s on %s: %w", grantee, denom, err)
-	}
-	if err := keeper.SetMarker(sdkCtx, m); err != nil {
-		return fmt.Errorf("failed to set marker %s: %w", denom, err)
 	}
 	return nil
 }

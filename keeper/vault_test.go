@@ -664,6 +664,92 @@ func (s *TestSuite) TestSwapOut_FailsWhenReconcileFails() {
 	s.Require().Zero(s.countPendingSwapOuts(), "a swap out rejected by a failed reconcile should not enqueue a pending request")
 }
 
+func (s *TestSuite) TestAllowSwapAmount_LeadingZeroLimitsEnforcedAsDecimal() {
+	tests := []struct {
+		name           string
+		minLimit       string
+		maxLimit       string
+		amount         int64
+		expectedAllow  bool
+		expectedReason string
+	}{
+		{
+			name:          "amount equal to the decimal value of a leading-zero maximum is allowed",
+			maxLimit:      "0100",
+			amount:        100,
+			expectedAllow: true,
+		},
+		{
+			name:           "amount above the decimal value of a leading-zero maximum is rejected",
+			maxLimit:       "0100",
+			amount:         101,
+			expectedReason: "is above the maximum allowed value",
+		},
+		{
+			name:          "amount equal to the decimal value of a leading-zero minimum is allowed",
+			minLimit:      "010",
+			amount:        10,
+			expectedAllow: true,
+		},
+		{
+			name:           "amount between the octal and decimal readings of a leading-zero minimum is rejected",
+			minLimit:       "010",
+			amount:         9,
+			expectedReason: "is below the minimum required value",
+		},
+		{
+			name:          "leading-zero minimum with a non-octal digit parses and admits a larger amount",
+			minLimit:      "09",
+			amount:        50,
+			expectedAllow: true,
+		},
+	}
+
+	for i, tc := range tests {
+		s.Run(tc.name, func() {
+			underlyingDenom := fmt.Sprintf("zerolimitunder%d", i)
+			vault := s.setupBaseVault(underlyingDenom, fmt.Sprintf("zerolimitvault%d", i))
+			vault.MinSwapInValue, vault.MaxSwapInValue = tc.minLimit, tc.maxLimit
+			vault.MinSwapOutValue, vault.MaxSwapOutValue = tc.minLimit, tc.maxLimit
+			amount := sdk.NewInt64Coin(underlyingDenom, tc.amount)
+
+			swapInAllowed, swapInReason, err := s.k.AllowSwapInAmount(s.ctx, amount, *vault)
+			s.Require().NoError(err, "swap-in of %s against min %q max %q should parse the stored limits", amount, tc.minLimit, tc.maxLimit)
+			s.Assert().Equal(tc.expectedAllow, swapInAllowed, "swap-in of %s against min %q max %q should use the decimal reading", amount, tc.minLimit, tc.maxLimit)
+			s.Assert().Equal(tc.expectedReason, swapInReason, "swap-in denial reason mismatch for %s against min %q max %q", amount, tc.minLimit, tc.maxLimit)
+
+			swapOutAllowed, swapOutReason, err := s.k.AllowSwapOutAmount(s.ctx, amount, *vault)
+			s.Require().NoError(err, "swap-out of %s against min %q max %q should parse the stored limits", amount, tc.minLimit, tc.maxLimit)
+			s.Assert().Equal(tc.expectedAllow, swapOutAllowed, "swap-out of %s against min %q max %q should use the decimal reading", amount, tc.minLimit, tc.maxLimit)
+			s.Assert().Equal(tc.expectedReason, swapOutReason, "swap-out denial reason mismatch for %s against min %q max %q", amount, tc.minLimit, tc.maxLimit)
+		})
+	}
+}
+
+func (s *TestSuite) TestCreateVault_StoresSwapLimitsInCanonicalForm() {
+	underlyingDenom := "canonlimitunder"
+	shareDenom := "canonlimitvault"
+	s.requireAddFinalizeAndActivateMarker(sdk.NewInt64Coin(underlyingDenom, 1_000), s.adminAddr)
+
+	_, err := s.k.CreateVault(s.ctx, &types.MsgCreateVaultRequest{
+		Admin:           s.adminAddr.String(),
+		ShareDenom:      shareDenom,
+		UnderlyingAsset: underlyingDenom,
+		MinSwapInValue:  "010",
+		MinSwapOutValue: "09",
+		MaxSwapInValue:  "0100",
+		MaxSwapOutValue: "00500",
+	})
+	s.Require().NoError(err, "CreateVault should accept leading-zero swap limits for share denom %s", shareDenom)
+
+	vault, err := s.k.GetVault(s.ctx, types.GetVaultAddress(shareDenom))
+	s.Require().NoError(err, "GetVault should find the vault created for share denom %s", shareDenom)
+	s.Assert().Equal("10", vault.MinSwapInValue, "stored MinSwapInValue should be the canonical decimal form of \"010\"")
+	s.Assert().Equal("9", vault.MinSwapOutValue, "stored MinSwapOutValue should be the canonical decimal form of \"09\"")
+	s.Assert().Equal("100", vault.MaxSwapInValue, "stored MaxSwapInValue should be the canonical decimal form of \"0100\"")
+	s.Assert().Equal("500", vault.MaxSwapOutValue, "stored MaxSwapOutValue should be the canonical decimal form of \"00500\"")
+}
+
 func (s *TestSuite) TestSwapOut_LimitsGateOnPostReconcileValuation() {
 	tests := []struct {
 		name            string

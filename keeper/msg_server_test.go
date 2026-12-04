@@ -1191,6 +1191,27 @@ func (s *TestSuite) TestMsgServer_UpdateMinSwapInValue() {
 				),
 			},
 		},
+		{
+			name:  "leading zeros are stored in canonical form",
+			setup: setup,
+			msg: types.MsgUpdateMinSwapInValueRequest{
+				Authority:      admin.String(),
+				VaultAddress:   types.GetVaultAddress(share).String(),
+				MinSwapInValue: "000100",
+			},
+			postCheckArgs: postCheckArgs{
+				VaultAddress: types.GetVaultAddress(share),
+				NewValue:     "100",
+				Authority:    admin.String(),
+			},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMinSwapInValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("min_swap_in", "100"),
+					sdk.NewAttribute("vault_address", types.GetVaultAddress(share).String()),
+				),
+			},
+		},
 	}
 
 	testDef.expectedResponse = &types.MsgUpdateMinSwapInValueResponse{}
@@ -1340,6 +1361,27 @@ func (s *TestSuite) TestMsgServer_UpdateMinSwapOutValue() {
 				),
 			},
 		},
+		{
+			name:  "leading zeros are stored in canonical form",
+			setup: setup,
+			msg: types.MsgUpdateMinSwapOutValueRequest{
+				Authority:       admin.String(),
+				VaultAddress:    types.GetVaultAddress(share).String(),
+				MinSwapOutValue: "000100",
+			},
+			postCheckArgs: postCheckArgs{
+				VaultAddress: types.GetVaultAddress(share),
+				NewValue:     "100",
+				Authority:    admin.String(),
+			},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMinSwapOutValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("min_swap_out", "100"),
+					sdk.NewAttribute("vault_address", types.GetVaultAddress(share).String()),
+				),
+			},
+		},
 	}
 
 	testDef.expectedResponse = &types.MsgUpdateMinSwapOutValueResponse{}
@@ -1485,6 +1527,27 @@ func (s *TestSuite) TestMsgServer_UpdateMaxSwapInValue() {
 				sdk.NewEvent("provlabs.vault.v1.EventMaxSwapInValueUpdated",
 					sdk.NewAttribute("authority", assetManager.String()),
 					sdk.NewAttribute("max_swap_in", "6000"),
+					sdk.NewAttribute("vault_address", types.GetVaultAddress(share).String()),
+				),
+			},
+		},
+		{
+			name:  "leading zeros are stored in canonical form",
+			setup: setup,
+			msg: types.MsgUpdateMaxSwapInValueRequest{
+				Authority:      admin.String(),
+				VaultAddress:   types.GetVaultAddress(share).String(),
+				MaxSwapInValue: "000100",
+			},
+			postCheckArgs: postCheckArgs{
+				VaultAddress: types.GetVaultAddress(share),
+				NewValue:     "100",
+				Authority:    admin.String(),
+			},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMaxSwapInValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("max_swap_in", "100"),
 					sdk.NewAttribute("vault_address", types.GetVaultAddress(share).String()),
 				),
 			},
@@ -1843,6 +1906,27 @@ func (s *TestSuite) TestMsgServer_UpdateMaxSwapOutValue() {
 				sdk.NewEvent("provlabs.vault.v1.EventMaxSwapOutValueUpdated",
 					sdk.NewAttribute("authority", assetManager.String()),
 					sdk.NewAttribute("max_swap_out", "4000"),
+					sdk.NewAttribute("vault_address", types.GetVaultAddress(share).String()),
+				),
+			},
+		},
+		{
+			name:  "leading zeros are stored in canonical form",
+			setup: setup,
+			msg: types.MsgUpdateMaxSwapOutValueRequest{
+				Authority:       admin.String(),
+				VaultAddress:    types.GetVaultAddress(share).String(),
+				MaxSwapOutValue: "000100",
+			},
+			postCheckArgs: postCheckArgs{
+				VaultAddress: types.GetVaultAddress(share),
+				NewValue:     "100",
+				Authority:    admin.String(),
+			},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMaxSwapOutValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("max_swap_out", "100"),
 					sdk.NewAttribute("vault_address", types.GetVaultAddress(share).String()),
 				),
 			},

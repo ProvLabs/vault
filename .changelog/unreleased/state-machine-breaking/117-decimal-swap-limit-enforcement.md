@@ -1,0 +1,1 @@
+* Swap limits stored with a leading zero are now enforced at their base-10 value instead of octal, and the swap-limit setters and `CreateVault` store limits in canonical base-10 form [#117](https://github.com/provlabs/vault-internal/issues/117).

@@ -227,6 +227,9 @@ func (k *Keeper) createVaultAccount(ctx sdk.Context, admin, shareDenom, underlyi
 	if err := vault.Validate(); err != nil {
 		return nil, fmt.Errorf("failed to validate vault account: %w", err)
 	}
+	if err := canonicalizeSwapLimits(vault); err != nil {
+		return nil, fmt.Errorf("failed to canonicalize swap limits: %w", err)
+	}
 	k.AuthKeeper.SetAccount(ctx, vault)
 
 	if err := k.SetVaultLookup(ctx, vault); err != nil {
@@ -238,6 +241,27 @@ func (k *Keeper) createVaultAccount(ctx sdk.Context, admin, shareDenom, underlyi
 	}
 
 	return vault, nil
+}
+
+// canonicalizeSwapLimits rewrites the vault's four swap limits in canonical base-10 form.
+func canonicalizeSwapLimits(vault *types.VaultAccount) error {
+	limits := []struct {
+		field string
+		value *string
+	}{
+		{"min swap in value", &vault.MinSwapInValue},
+		{"min swap out value", &vault.MinSwapOutValue},
+		{"max swap in value", &vault.MaxSwapInValue},
+		{"max swap out value", &vault.MaxSwapOutValue},
+	}
+	for _, limit := range limits {
+		canonical, err := types.CanonicalIntString(limit.field, *limit.value)
+		if err != nil {
+			return err
+		}
+		*limit.value = canonical
+	}
+	return nil
 }
 
 // createVaultMarker creates, finalizes, and activates the deposit-protected marker for the vault's
@@ -858,9 +882,13 @@ func (k *Keeper) UpdateVaultAUMFeeBips(ctx sdk.Context, vault *types.VaultAccoun
 	return nil
 }
 
-// SetMinSwapInValue updates the minimum swap-in value for a vault.
+// SetMinSwapInValue updates the minimum swap-in value for a vault, storing it in canonical base-10 form.
 func (k *Keeper) SetMinSwapInValue(ctx sdk.Context, vault *types.VaultAccount, minSwapIn string, authority string) error {
 	if err := types.ValidateSwapLimits(minSwapIn, vault.MaxSwapInValue); err != nil {
+		return fmt.Errorf("failed to set MinSwapIn: %w", err)
+	}
+	minSwapIn, err := types.CanonicalIntString("min swap in value", minSwapIn)
+	if err != nil {
 		return fmt.Errorf("failed to set MinSwapIn: %w", err)
 	}
 	if vault.MinSwapInValue == minSwapIn {
@@ -874,9 +902,13 @@ func (k *Keeper) SetMinSwapInValue(ctx sdk.Context, vault *types.VaultAccount, m
 	return nil
 }
 
-// SetMinSwapOutValue updates the minimum swap-out value for a vault.
+// SetMinSwapOutValue updates the minimum swap-out value for a vault, storing it in canonical base-10 form.
 func (k *Keeper) SetMinSwapOutValue(ctx sdk.Context, vault *types.VaultAccount, minSwapOut string, authority string) error {
 	if err := types.ValidateSwapLimits(minSwapOut, vault.MaxSwapOutValue); err != nil {
+		return fmt.Errorf("failed to set MinSwapOut: %w", err)
+	}
+	minSwapOut, err := types.CanonicalIntString("min swap out value", minSwapOut)
+	if err != nil {
 		return fmt.Errorf("failed to set MinSwapOut: %w", err)
 	}
 	if vault.MinSwapOutValue == minSwapOut {
@@ -890,9 +922,13 @@ func (k *Keeper) SetMinSwapOutValue(ctx sdk.Context, vault *types.VaultAccount, 
 	return nil
 }
 
-// SetMaxSwapInValue updates the maximum swap-in value for a vault.
+// SetMaxSwapInValue updates the maximum swap-in value for a vault, storing it in canonical base-10 form.
 func (k *Keeper) SetMaxSwapInValue(ctx sdk.Context, vault *types.VaultAccount, maxSwapIn string, authority string) error {
 	if err := types.ValidateSwapLimits(vault.MinSwapInValue, maxSwapIn); err != nil {
+		return fmt.Errorf("failed to set MaxSwapIn: %w", err)
+	}
+	maxSwapIn, err := types.CanonicalIntString("max swap in value", maxSwapIn)
+	if err != nil {
 		return fmt.Errorf("failed to set MaxSwapIn: %w", err)
 	}
 	if vault.MaxSwapInValue == maxSwapIn {
@@ -906,9 +942,13 @@ func (k *Keeper) SetMaxSwapInValue(ctx sdk.Context, vault *types.VaultAccount, m
 	return nil
 }
 
-// SetMaxSwapOutValue updates the maximum swap-out value for a vault.
+// SetMaxSwapOutValue updates the maximum swap-out value for a vault, storing it in canonical base-10 form.
 func (k *Keeper) SetMaxSwapOutValue(ctx sdk.Context, vault *types.VaultAccount, maxSwapOut string, authority string) error {
 	if err := types.ValidateSwapLimits(vault.MinSwapOutValue, maxSwapOut); err != nil {
+		return fmt.Errorf("failed to set MaxSwapOut: %w", err)
+	}
+	maxSwapOut, err := types.CanonicalIntString("max swap out value", maxSwapOut)
+	if err != nil {
 		return fmt.Errorf("failed to set MaxSwapOut: %w", err)
 	}
 	if vault.MaxSwapOutValue == maxSwapOut {
@@ -928,12 +968,9 @@ func (k *Keeper) SetMaxTotalValue(ctx sdk.Context, vault *types.VaultAccount, ma
 	if err := types.ValidateSwapLimits("", maxTotalValue); err != nil {
 		return fmt.Errorf("failed to set MaxTotalValue: %w", err)
 	}
-	if maxTotalValue != "" {
-		canonical, err := types.ParseIntString("max total value", maxTotalValue)
-		if err != nil {
-			return fmt.Errorf("failed to set MaxTotalValue: %w", err)
-		}
-		maxTotalValue = canonical.String()
+	maxTotalValue, err := types.CanonicalIntString("max total value", maxTotalValue)
+	if err != nil {
+		return fmt.Errorf("failed to set MaxTotalValue: %w", err)
 	}
 	if vault.MaxTotalValue == maxTotalValue {
 		return nil
@@ -969,9 +1006,9 @@ func (k *Keeper) AllowSwapOutAmount(ctx sdk.Context, assets sdk.Coin, vault type
 // checkLimit compares an underlying asset amount against the configured min/max limits.
 func checkLimit(amount sdkmath.Int, minStr, maxStr string) (bool, string, error) {
 	if minStr != "" {
-		minVal, ok := sdkmath.NewIntFromString(minStr)
-		if !ok {
-			return false, "", fmt.Errorf("failed to parse minimum limit: %s", minStr)
+		minVal, err := types.ParseIntString("minimum limit", minStr)
+		if err != nil {
+			return false, "", fmt.Errorf("failed to parse minimum limit: %w", err)
 		}
 		if !minVal.IsZero() && amount.LT(minVal) {
 			return false, "is below the minimum required value", nil
@@ -979,9 +1016,9 @@ func checkLimit(amount sdkmath.Int, minStr, maxStr string) (bool, string, error)
 	}
 
 	if maxStr != "" {
-		maxVal, ok := sdkmath.NewIntFromString(maxStr)
-		if !ok {
-			return false, "", fmt.Errorf("failed to parse maximum limit: %s", maxStr)
+		maxVal, err := types.ParseIntString("maximum limit", maxStr)
+		if err != nil {
+			return false, "", fmt.Errorf("failed to parse maximum limit: %w", err)
 		}
 		if !maxVal.IsZero() && amount.GT(maxVal) {
 			return false, "is above the maximum allowed value", nil

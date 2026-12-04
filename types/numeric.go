@@ -55,6 +55,18 @@ func ParseIntString(field, value string) (sdkmath.Int, error) {
 	return sdkmath.NewIntFromBigInt(parsed), nil
 }
 
+// CanonicalIntString returns value in canonical base-10 form, leaving an empty value empty.
+func CanonicalIntString(field, value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	parsed, err := ParseIntString(field, value)
+	if err != nil {
+		return "", err
+	}
+	return parsed.String(), nil
+}
+
 // isDecimalIntegerLiteral reports whether value is an optional minus sign followed by one or more
 // ASCII decimal digits, with no base prefix, separator, sign variant, or surrounding whitespace.
 func isDecimalIntegerLiteral(value string) bool {

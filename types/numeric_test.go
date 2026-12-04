@@ -238,3 +238,55 @@ func TestParseIntString(t *testing.T) {
 		})
 	}
 }
+
+func TestCanonicalIntString(t *testing.T) {
+	tests := []struct {
+		name         string
+		value        string
+		expCanonical string
+		expErr       string
+	}{
+		{
+			name:         "empty value stays empty",
+			value:        "",
+			expCanonical: "",
+		},
+		{
+			name:         "canonical value is unchanged",
+			value:        "100",
+			expCanonical: "100",
+		},
+		{
+			name:         "leading zeros are dropped without changing the decimal value",
+			value:        "0100",
+			expCanonical: "100",
+		},
+		{
+			name:         "leading zero before a non-octal digit keeps its decimal value",
+			value:        "09",
+			expCanonical: "9",
+		},
+		{
+			name:         "repeated zeros collapse to a single zero",
+			value:        "000",
+			expCanonical: "0",
+		},
+		{
+			name:   "hexadecimal literal is rejected",
+			value:  "0x10",
+			expErr: "invalid max swap in value: must be a valid integer",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			canonical, err := types.CanonicalIntString("max swap in value", tc.value)
+			if tc.expErr != "" {
+				require.EqualError(t, err, tc.expErr, "CanonicalIntString(%q) should reject the value", tc.value)
+				return
+			}
+			require.NoError(t, err, "CanonicalIntString(%q) should accept the value", tc.value)
+			assert.Equal(t, tc.expCanonical, canonical, "CanonicalIntString(%q) should return the canonical base-10 form", tc.value)
+		})
+	}
+}

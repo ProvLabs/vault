@@ -704,7 +704,7 @@ func (s *TestSuite) TestMsgServer_SwapIn_Failures() {
 				Assets:       sdk.NewCoin(underlyingDenom, math.NewInt(1_000_000_000_000_000)),
 			},
 			expectedErrSubstrs: []string{
-				"requested supply 1000000000000000000000 exceeds maximum allowed value 100000000000000000000",
+				"would raise total shares to 1000000000000000000000 past marker max supply 100000000000000000000",
 			},
 		},
 	}

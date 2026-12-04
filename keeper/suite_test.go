@@ -1001,6 +1001,36 @@ func (s *TestSuite) SetGovOnlyVaultCreation(govOnly bool) {
 	s.Require().NoError(s.k.Params.Set(s.ctx, params), "failed to set gov_only_vault_creation to %t", govOnly)
 }
 
+// setMarkerMaxSupply overwrites the x/marker max_supply param.
+func (s *TestSuite) setMarkerMaxSupply(maxSupply sdkmath.Int) {
+	params := s.simApp.MarkerKeeper.GetParams(s.ctx)
+	params.MaxSupply = maxSupply
+	s.simApp.MarkerKeeper.SetParams(s.ctx, params)
+}
+
+// setupVaultWithBridgedOutShares creates a vault, deposits localAssets from the admin, then bridges
+// bridgedOutShares of the minted shares to a remote chain using the admin as the bridge address.
+func (s *TestSuite) setupVaultWithBridgedOutShares(underlyingDenom, shareDenom string, localAssets int64, bridgedOutShares sdk.Coin) *types.VaultAccount {
+	vault := s.setupBaseVault(underlyingDenom, shareDenom)
+	deposit := sdk.NewInt64Coin(underlyingDenom, localAssets)
+	_, err := s.k.SwapIn(s.ctx, vault.GetAddress(), s.adminAddr, deposit)
+	s.Require().NoError(err, "setup: swapping %s into vault %s should succeed", deposit, shareDenom)
+
+	vault, err = s.k.GetVault(s.ctx, vault.GetAddress())
+	s.Require().NoError(err, "setup: failed to reload vault %s after deposit", shareDenom)
+	vault.BridgeEnabled = true
+	vault.BridgeAddress = s.adminAddr.String()
+	s.Require().NoError(s.k.SetVaultAccount(s.ctx, vault), "setup: failed to enable bridge for vault %s", shareDenom)
+
+	_, err = keeper.NewMsgServer(s.simApp.VaultKeeper).BridgeBurnShares(s.ctx, &types.MsgBridgeBurnSharesRequest{
+		VaultAddress: vault.GetAddress().String(),
+		Bridge:       s.adminAddr.String(),
+		Shares:       bridgedOutShares,
+	})
+	s.Require().NoError(err, "setup: bridging %s out of vault %s should succeed", bridgedOutShares, shareDenom)
+	return vault
+}
+
 // setAumFeeParams overwrites the module's default_aum_fee_bips and max_aum_fee_bips params without validation.
 func (s *TestSuite) setAumFeeParams(defaultAumFeeBips, maxAumFeeBips uint32) {
 	params, err := s.k.Params.Get(s.ctx)

@@ -389,6 +389,78 @@ func (s *TestSuite) TestSwapIn_MaxTotalValue() {
 	}
 }
 
+func (s *TestSuite) TestSwapIn_ReservesMaxSupplyForBridgedOutShares() {
+	const localAssets = 100
+	const bridgedOutAssets = 40
+
+	tests := []struct {
+		name                string
+		maxSupplyAssets     int64
+		deposit             int64
+		expectedErrContains string
+	}{
+		{
+			name:            "max supply far above total shares, should accept the deposit",
+			maxSupplyAssets: 1_000,
+			deposit:         40,
+		},
+		{
+			name:            "deposit lands total shares exactly on max supply, should accept the deposit",
+			maxSupplyAssets: 140,
+			deposit:         40,
+		},
+		{
+			name:                "deposit lands total shares one asset unit past max supply, should reject the deposit",
+			maxSupplyAssets:     140,
+			deposit:             41,
+			expectedErrContains: "past marker max supply 140000000",
+		},
+		{
+			name:                "local supply has room but total shares already sit on max supply, should reject the deposit",
+			maxSupplyAssets:     100,
+			deposit:             1,
+			expectedErrContains: "past marker max supply 100000000",
+		},
+	}
+
+	for i, tc := range tests {
+		s.Run(tc.name, func() {
+			underlyingDenom := fmt.Sprintf("reserved%d", i)
+			shareDenom := fmt.Sprintf("reservedshare%d", i)
+			bridgedOutShares := sdk.NewCoin(shareDenom, utils.ShareScalar.MulRaw(bridgedOutAssets))
+			sharesBeforeDeposit := utils.ShareScalar.MulRaw(localAssets)
+			maxSupply := utils.ShareScalar.MulRaw(tc.maxSupplyAssets)
+			depositCoin := sdk.NewInt64Coin(underlyingDenom, tc.deposit)
+
+			s.setMarkerMaxSupply(utils.ShareScalar.MulRaw(1_000))
+			vault := s.setupVaultWithBridgedOutShares(underlyingDenom, shareDenom, localAssets, bridgedOutShares)
+			s.setMarkerMaxSupply(maxSupply)
+
+			_, err := s.k.SwapIn(s.ctx, vault.GetAddress(), s.adminAddr, depositCoin)
+
+			expectedTotalShares := sharesBeforeDeposit
+			if tc.expectedErrContains != "" {
+				s.Require().ErrorContains(err, tc.expectedErrContains, "SwapIn of %s should be rejected under max supply %s", depositCoin, maxSupply)
+			} else {
+				s.Require().NoError(err, "SwapIn of %s should be accepted under max supply %s", depositCoin, maxSupply)
+				expectedTotalShares = sharesBeforeDeposit.Add(utils.ShareScalar.MulRaw(tc.deposit))
+			}
+
+			storedVault, err := s.k.GetVault(s.ctx, vault.GetAddress())
+			s.Require().NoError(err, "failed to reload vault %s after SwapIn of %s", shareDenom, depositCoin)
+			s.Require().Equal(expectedTotalShares.String(), storedVault.TotalShares.Amount.String(), "total shares mismatch after SwapIn of %s under max supply %s", depositCoin, maxSupply)
+
+			_, err = keeper.NewMsgServer(s.simApp.VaultKeeper).BridgeMintShares(s.ctx, &types.MsgBridgeMintSharesRequest{
+				VaultAddress: vault.GetAddress().String(),
+				Bridge:       s.adminAddr.String(),
+				Shares:       bridgedOutShares,
+			})
+			s.Require().NoError(err, "bridged-out shares %s should still mint back under max supply %s after SwapIn of %s", bridgedOutShares, maxSupply, depositCoin)
+			s.Require().Equal(expectedTotalShares.String(), s.k.BankKeeper.GetSupply(s.ctx, shareDenom).Amount.String(), "local supply should equal total shares once all bridged-out shares return")
+		})
+	}
+}
+
 func (s *TestSuite) TestSwapIn_ZeroNetTVVWithSharesOutstanding() {
 	tests := []struct {
 		name            string

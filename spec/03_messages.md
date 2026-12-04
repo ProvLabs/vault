@@ -176,6 +176,8 @@ A deposit is also rejected when the vault's net TVV is zero while shares are out
 
 When `max_total_value` is set, a deposit is rejected in full if the reconciled net TVV plus the deposit would exceed it. There are no partial fills. Pending swap-outs still count toward TVV until they pay out. `EstimateSwapIn` does not apply the cap and still prices the deposit.
 
+A deposit is rejected when its minted shares would raise `total_shares` past the x/marker `max_supply` param. The check uses `total_shares` and not local supply, so shares bridged to a remote chain keep the room they need for `BridgeMintShares` to bring them back. `EstimateSwapIn` does not apply this check.
+
 * **Request:** `MsgSwapInRequest { owner, vault_address, assets }`
 * **Response:** `MsgSwapInResponse {}`
 

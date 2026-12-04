@@ -458,6 +458,10 @@ func (k *Keeper) SwapIn(ctx sdk.Context, vaultAddr, recipient sdk.AccAddress, as
 		return nil, fmt.Errorf("deposit %s is too small to mint shares for vault %s at the current share price", asset, vaultAddr.String())
 	}
 
+	if err := k.checkTotalSharesWithinMaxSupply(ctx, *vault, shares); err != nil {
+		return nil, fmt.Errorf("failed to swap in: %w", err)
+	}
+
 	if err := k.MarkerKeeper.MintCoin(ctx, vault.GetAddress(), shares); err != nil {
 		return nil, fmt.Errorf("failed to mint shares: %w", err)
 	}
@@ -499,6 +503,17 @@ func (k *Keeper) checkMaxTotalValue(ctx sdk.Context, vault types.VaultAccount, d
 	}
 	if exceeds {
 		return fmt.Errorf("deposit %s would raise total vault value %s past max total value %s for vault %s", deposit, tvv, vault.MaxTotalValue, vault.Address)
+	}
+	return nil
+}
+
+// checkTotalSharesWithinMaxSupply rejects a deposit whose minted shares would raise TotalShares past the x/marker max_supply.
+// It compares TotalShares instead of local supply so shares bridged to another chain keep the room they need to be minted back.
+func (k *Keeper) checkTotalSharesWithinMaxSupply(ctx sdk.Context, vault types.VaultAccount, shares sdk.Coin) error {
+	maxSupply := k.MarkerKeeper.GetMaxSupply(ctx)
+	totalShares := vault.TotalShares.Add(shares)
+	if totalShares.Amount.GT(maxSupply) {
+		return fmt.Errorf("minting %s would raise total shares to %s past marker max supply %s for vault %s", shares, totalShares.Amount, maxSupply, vault.Address)
 	}
 	return nil
 }

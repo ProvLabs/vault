@@ -3,6 +3,8 @@ package types
 import (
 	context "context"
 
+	sdkmath "cosmossdk.io/math"
+
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 
@@ -32,6 +34,7 @@ type MarkerKeeper interface {
 	SendRestrictionFn(ctx context.Context, fromAddr, toAddr sdk.AccAddress, amt sdk.Coins) (sdk.AccAddress, error)
 	IsSendDeny(ctx sdk.Context, markerAddr, senderAddr sdk.AccAddress) bool
 	GetUnrestrictedDenomRegex(ctx sdk.Context) (regex string)
+	GetMaxSupply(ctx sdk.Context) sdkmath.Int
 }
 
 // MetadataKeeper defines the subset of the Provenance metadata module keeper that the

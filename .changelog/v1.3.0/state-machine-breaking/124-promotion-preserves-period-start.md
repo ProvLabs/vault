@@ -1,1 +1,0 @@
-* Promoting a payable vault out of the `PayoutVerificationSet` now keeps its `PeriodStart` instead of resetting it to the block time, so a promotion that lands in a later block than the one that started the period writes different vault state than earlier versions and requires a coordinated upgrade [PR 275](https://github.com/provlabs/vault/pull/275).

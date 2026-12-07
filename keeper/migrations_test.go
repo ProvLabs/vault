@@ -103,6 +103,123 @@ func (s *TestSuite) TestKeeper_MigrateAccrualRemainderDefaults() {
 	}
 }
 
+func (s *TestSuite) TestKeeper_MigrateLegacySwapLimits() {
+	const (
+		underlyingDenom  = "uylds.fcc"
+		shareDenom       = "vsharelegacylimits"
+		raisedMaxSwapOut = "5000000"
+	)
+
+	tests := []struct {
+		name             string
+		legacy           swapLimits
+		expected         swapLimits
+		expectedWriteErr string
+	}{
+		{
+			name:     "hexadecimal limit converts to the value the legacy parser read",
+			legacy:   swapLimits{minSwapIn: "0x10"},
+			expected: swapLimits{minSwapIn: "16"},
+		},
+		{
+			name:     "uppercase hexadecimal prefix converts to the value the legacy parser read",
+			legacy:   swapLimits{maxSwapIn: "0X1F"},
+			expected: swapLimits{maxSwapIn: "31"},
+		},
+		{
+			name:     "binary limit converts to the value the legacy parser read",
+			legacy:   swapLimits{minSwapOut: "0b101"},
+			expected: swapLimits{minSwapOut: "5"},
+		},
+		{
+			name:     "0o octal limit converts to the value the legacy parser read",
+			legacy:   swapLimits{maxSwapOut: "0o17"},
+			expected: swapLimits{maxSwapOut: "15"},
+		},
+		{
+			name:     "underscore separated limit converts to its plain digits",
+			legacy:   swapLimits{maxSwapIn: "1_000"},
+			expected: swapLimits{maxSwapIn: "1000"},
+		},
+		{
+			name:     "explicit plus sign is dropped",
+			legacy:   swapLimits{minSwapIn: "+25"},
+			expected: swapLimits{minSwapIn: "25"},
+		},
+		{
+			name:     "leading-zero limit keeps its base-10 reading instead of the legacy octal value",
+			legacy:   swapLimits{minSwapIn: "0100", maxSwapIn: "0200"},
+			expected: swapLimits{minSwapIn: "0100", maxSwapIn: "0200"},
+		},
+		{
+			name:     "empty limits stay empty",
+			legacy:   swapLimits{},
+			expected: swapLimits{},
+		},
+		{
+			name:     "canonical base-10 limits are untouched",
+			legacy:   swapLimits{minSwapIn: "10", maxSwapIn: "1000", minSwapOut: "20", maxSwapOut: "2000"},
+			expected: swapLimits{minSwapIn: "10", maxSwapIn: "1000", minSwapOut: "20", maxSwapOut: "2000"},
+		},
+		{
+			name:     "two legacy limits on one vault are both converted and a canonical neighbor is kept",
+			legacy:   swapLimits{minSwapIn: "0x10", maxSwapIn: "0b1100100", minSwapOut: "7"},
+			expected: swapLimits{minSwapIn: "16", maxSwapIn: "100", minSwapOut: "7"},
+		},
+		{
+			name:     "all four limits in different legacy forms are converted",
+			legacy:   swapLimits{minSwapIn: "0x1", maxSwapIn: "1_000_000", minSwapOut: "0b10", maxSwapOut: "0o777"},
+			expected: swapLimits{minSwapIn: "1", maxSwapIn: "1000000", minSwapOut: "2", maxSwapOut: "511"},
+		},
+		{
+			name:             "leading-zero minimum that now exceeds a converted hexadecimal maximum leaves the vault unchanged",
+			legacy:           swapLimits{minSwapIn: "0100", maxSwapIn: "0x50"},
+			expected:         swapLimits{minSwapIn: "0100", maxSwapIn: "0x50"},
+			expectedWriteErr: "invalid max value",
+		},
+		{
+			name:             "leading-zero minimum that now exceeds a decimal maximum leaves the vault unchanged",
+			legacy:           swapLimits{minSwapIn: "0100", maxSwapIn: "70"},
+			expected:         swapLimits{minSwapIn: "0100", maxSwapIn: "70"},
+			expectedWriteErr: "min value 0100 cannot be greater than max value 70",
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			vaultAddr := s.setupBaseVault(underlyingDenom, shareDenom).GetAddress()
+			s.writeSwapLimitsUnvalidated(vaultAddr, tc.legacy)
+			migrator := keeper.NewMigrator(s.simApp.VaultKeeper)
+
+			s.Require().NoError(migrator.Migrate3to4(s.ctx), "3->4 migration should succeed with legacy swap limits %+v", tc.legacy)
+
+			migrated, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get vault %s after the migration", vaultAddr)
+			s.Assert().Equal(tc.expected, swapLimitsOf(migrated), "swap limits of vault %s after the migration", vaultAddr)
+
+			s.Require().NoError(migrator.Migrate3to4(s.ctx), "second 3->4 migration run should succeed")
+
+			rerun, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get vault %s after the second migration run", vaultAddr)
+			s.Assert().Equal(migrated, rerun, "second migration run should change nothing on vault %s", vaultAddr)
+
+			err = s.k.SetMaxSwapOutValue(s.ctx, rerun, raisedMaxSwapOut, s.adminAddr.String())
+			if tc.expectedWriteErr != "" {
+				s.Require().ErrorContains(err, tc.expectedWriteErr, "vault %s skipped by the migration should still fail validation on write", vaultAddr)
+				return
+			}
+			s.Require().NoError(err, "setting max swap out on migrated vault %s should succeed", vaultAddr)
+
+			expectedAfterWrite := tc.expected
+			expectedAfterWrite.maxSwapOut = raisedMaxSwapOut
+			written, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get vault %s after the post-migration write", vaultAddr)
+			s.Assert().Equal(expectedAfterWrite, swapLimitsOf(written), "swap limits of vault %s after the post-migration write", vaultAddr)
+		})
+	}
+}
+
 func (s *TestSuite) TestKeeper_MigrateHaltPausedVaultAccrual() {
 	const (
 		underlyingDenom = "uylds.fcc"

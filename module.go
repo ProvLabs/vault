@@ -34,7 +34,8 @@ import (
 //
 // Bumped from 3 to 4 to accompany Migrator.Migrate3to4, which normalizes the
 // legacy empty InterestRemainder and FeeRemainder fields on every VaultAccount
-// to an explicit zero for the accrual dust carry.
+// to an explicit zero for the accrual dust carry and rewrites legacy
+// non-decimal swap limits in base-10.
 //
 // RegisterServices registers a handler from version 3 only. A chain below
 // version 3 has to upgrade through v1.2.4, the last release carrying the earlier handlers.

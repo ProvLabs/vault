@@ -12,6 +12,89 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
+// migrateLegacySwapLimits rewrites every stored swap limit that is not a plain decimal literal
+// in canonical base-10, at the value the base-detecting math.NewIntFromString gave it. A vault
+// it cannot convert or persist is logged and skipped. Idempotent.
+func (k Keeper) migrateLegacySwapLimits(ctx sdk.Context) {
+	for _, acc := range k.AuthKeeper.GetAllAccounts(ctx) {
+		vault, ok := acc.(*types.VaultAccount)
+		if !ok {
+			continue
+		}
+
+		changed, err := normalizeLegacySwapLimits(vault)
+		if err != nil {
+			k.getLogger(ctx).Error("skipping swap limit normalization for vault with an unreadable limit",
+				"vault", vault.Address,
+				"err", err,
+			)
+			continue
+		}
+		if !changed {
+			continue
+		}
+
+		if err := k.SetVaultAccount(ctx, vault); err != nil {
+			k.getLogger(ctx).Error("skipping swap limit normalization for vault that fails current validation",
+				"vault", vault.Address,
+				"err", err,
+			)
+			continue
+		}
+
+		k.getLogger(ctx).Info("normalized legacy swap limits to base-10",
+			"vault", vault.Address,
+			"min_swap_in_value", vault.MinSwapInValue,
+			"max_swap_in_value", vault.MaxSwapInValue,
+			"min_swap_out_value", vault.MinSwapOutValue,
+			"max_swap_out_value", vault.MaxSwapOutValue,
+		)
+	}
+}
+
+// normalizeLegacySwapLimits rewrites the vault's four swap limits with legacySwapLimitToDecimal
+// and reports whether any of them changed.
+func normalizeLegacySwapLimits(vault *types.VaultAccount) (bool, error) {
+	limits := []struct {
+		field string
+		value *string
+	}{
+		{"min swap in value", &vault.MinSwapInValue},
+		{"max swap in value", &vault.MaxSwapInValue},
+		{"min swap out value", &vault.MinSwapOutValue},
+		{"max swap out value", &vault.MaxSwapOutValue},
+	}
+
+	changed := false
+	for _, limit := range limits {
+		normalized, err := legacySwapLimitToDecimal(*limit.value)
+		if err != nil {
+			return false, fmt.Errorf("failed to normalize %s: %w", limit.field, err)
+		}
+		if normalized != *limit.value {
+			*limit.value = normalized
+			changed = true
+		}
+	}
+	return changed, nil
+}
+
+// legacySwapLimitToDecimal returns limit unchanged when it is empty or a plain decimal literal,
+// and otherwise the canonical base-10 form of the value math.NewIntFromString reads from it.
+func legacySwapLimitToDecimal(limit string) (string, error) {
+	if limit == "" {
+		return "", nil
+	}
+	if _, err := types.ParseIntString("swap limit", limit); err == nil {
+		return limit, nil
+	}
+	legacyValue, ok := math.NewIntFromString(limit)
+	if !ok {
+		return "", fmt.Errorf("limit is not an integer in any supported base")
+	}
+	return legacyValue.String(), nil
+}
+
 // migrateAccrualRemainderDefaults sets empty legacy InterestRemainder and FeeRemainder
 // fields to an explicit zero. A vault it cannot persist is logged and skipped.
 func (k Keeper) migrateAccrualRemainderDefaults(ctx sdk.Context) {

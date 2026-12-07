@@ -276,6 +276,39 @@ func (s *TestSuite) writeVaultDesiredRate(vaultAddr sdk.AccAddress, rate string)
 	return vault
 }
 
+// swapLimits holds the four per-swap value limits a VaultAccount stores.
+type swapLimits struct {
+	minSwapIn  string
+	maxSwapIn  string
+	minSwapOut string
+	maxSwapOut string
+}
+
+// swapLimitsOf returns the four swap limits stored on the vault.
+func swapLimitsOf(vault *types.VaultAccount) swapLimits {
+	return swapLimits{
+		minSwapIn:  vault.MinSwapInValue,
+		maxSwapIn:  vault.MaxSwapInValue,
+		minSwapOut: vault.MinSwapOutValue,
+		maxSwapOut: vault.MaxSwapOutValue,
+	}
+}
+
+// writeSwapLimitsUnvalidated writes swap limits straight through the auth keeper, bypassing the
+// validation SetVaultAccount performs, so tests can install limits in a form only earlier
+// releases accepted. It returns the stored vault.
+func (s *TestSuite) writeSwapLimitsUnvalidated(vaultAddr sdk.AccAddress, limits swapLimits) *types.VaultAccount {
+	vault, err := s.k.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "GetVault should not error for vault %s", vaultAddr)
+	s.Require().NotNil(vault, "vault %s should exist before its swap limits are rewritten", vaultAddr)
+	vault.MinSwapInValue = limits.minSwapIn
+	vault.MaxSwapInValue = limits.maxSwapIn
+	vault.MinSwapOutValue = limits.minSwapOut
+	vault.MaxSwapOutValue = limits.maxSwapOut
+	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+	return vault
+}
+
 // requireUnpersistableVault installs an unparsable desired interest rate so the account still loads and
 // prices normally while any later SetVaultAccount fails validation. It returns the stored vault.
 func (s *TestSuite) requireUnpersistableVault(vaultAddr sdk.AccAddress) *types.VaultAccount {

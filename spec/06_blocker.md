@@ -182,7 +182,7 @@ an error out of `EndBlocker` would halt the chain.
 * **PerformVaultInterestTransfer**
   Computes `interestEarned = f(principal, currentRate, duration)`, folding in the vault's stored
   `interest_remainder` before truncating to whole units and persisting the new sub-unit fraction,
-  so the settled total is independent of how often the vault reconciles.
+  so no sub-unit interest is discarded at settlement.
 
   * **Positive** → transfer from **reserves (vault account)** → **principal (marker account)**.
   * **Negative** → refund from **principal** → **reserves** (bounded by available principal).
@@ -192,7 +192,7 @@ an error out of `EndBlocker` would halt the chain.
 * **PerformVaultFeeTransfer**
   Computes the 15 bps (0.15% annual) technology fee based on **Gross TVV**, folding in the vault's
   stored `fee_remainder` before truncating to whole units and persisting the new sub-unit fraction,
-  so the collected total is independent of how often the vault reconciles.
+  so no sub-unit fee is discarded at collection.
   - Collects fee in the vault's `underlying_asset`.
   - Transfers from **principal (marker account)** → ProvLabs collection address.
   - Caps collection at available `underlying_asset` balance.

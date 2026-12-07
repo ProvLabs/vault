@@ -282,8 +282,8 @@ func (k Keeper) publishShareNav(ctx sdk.Context, vault *types.VaultAccount) erro
 // capped at the available underlying balance, potentially resulting in a partial payment.
 //
 // The carried InterestRemainder is folded in before truncation and the new sub-unit
-// fraction is written back to the vault for the caller to persist, so the settled total is
-// independent of reconcile frequency. A negative reclaim capped by the principal balance
+// fraction is written back to the vault for the caller to persist, so no sub-unit interest is
+// discarded at settlement. A negative reclaim capped by the principal balance
 // forgives only the unpaid whole units, and the sub-unit remainder is still carried.
 //
 // An EventVaultReconcile is emitted upon success. This method does not modify PeriodStart.
@@ -383,8 +383,8 @@ func (k Keeper) PerformVaultInterestTransfer(ctx sdk.Context, vault *types.Vault
 // outstanding total is capped at the gross TVV, so an uncollectable fee's excess is forfeited.
 //
 // The carried FeeRemainder is folded in before truncation and the new sub-unit fraction is
-// written back to the vault for the caller to persist, so the collected total is independent
-// of reconcile frequency.
+// written back to the vault for the caller to persist, so no sub-unit fee is discarded at
+// collection.
 //
 // An EventVaultFeeCollected is emitted upon success.
 func (k Keeper) PerformVaultFeeTransfer(ctx sdk.Context, vault *types.VaultAccount) error {

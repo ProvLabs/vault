@@ -1,1 +1,1 @@
-* Reject a swap-in that would raise `total_shares` past the x/marker `max_supply`, so new deposits cannot consume the mint capacity bridged-out shares need to return [#119](https://github.com/ProvLabs/vault-internal/issues/119).
+* Reject a swap-in that would raise `total_shares` past the x/marker `max_supply`, so new deposits cannot consume the mint capacity bridged-out shares need to return [PR 274](https://github.com/provlabs/vault/pull/274).

@@ -1,6 +1,8 @@
 package keeper_test
 
 import (
+	"fmt"
+
 	sdkmath "cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -430,6 +432,126 @@ func (s *TestSuite) TestEscrowedSharesInvariant() {
 	}
 }
 
+func (s *TestSuite) TestPausedAccrualInvariant() {
+	const (
+		underlyingDenom = "uylds.fcc"
+		shareDenom      = "vshare"
+	)
+	openPeriodStart := int64(1_700_000_000)
+	openPeriodTimeout := openPeriodStart + keeper.AutoReconcileTimeout
+	updateInterestRate := func(vaultAddr sdk.AccAddress, rate string) {
+		_, err := keeper.NewMsgServer(s.simApp.VaultKeeper).UpdateInterestRate(s.ctx, &types.MsgUpdateInterestRateRequest{
+			Authority: s.adminAddr.String(), VaultAddress: vaultAddr.String(), NewRate: rate,
+		})
+		s.Require().NoError(err, "updating the interest rate of vault %s to %s should succeed", vaultAddr, rate)
+	}
+
+	tests := []struct {
+		name        string
+		setup       func(vaultAddr sdk.AccAddress)
+		expBroken   bool
+		expContains []string
+	}{
+		{
+			name:      "live vault accruing interest is not checked",
+			expBroken: false,
+			setup: func(vaultAddr sdk.AccAddress) {
+				updateInterestRate(vaultAddr, "0.05")
+			},
+		},
+		{
+			name:      "strict pause of an accruing vault leaves no accrual state",
+			expBroken: false,
+			setup: func(vaultAddr sdk.AccAddress) {
+				updateInterestRate(vaultAddr, "0.05")
+				s.pauseVaultWithAccrualState(vaultAddr, false, accrualState{})
+			},
+		},
+		{
+			name:      "forced pause of an accruing vault leaves no accrual state",
+			expBroken: false,
+			setup: func(vaultAddr sdk.AccAddress) {
+				updateInterestRate(vaultAddr, "0.05")
+				s.pauseVaultWithAccrualState(vaultAddr, true, accrualState{})
+			},
+		},
+		{
+			name:      "rate update on a paused vault leaves no accrual state",
+			expBroken: false,
+			setup: func(vaultAddr sdk.AccAddress) {
+				s.pauseVaultWithAccrualState(vaultAddr, false, accrualState{})
+				updateInterestRate(vaultAddr, "0.05")
+			},
+		},
+		{
+			name:        "paused vault with a live current interest rate",
+			expBroken:   true,
+			expContains: []string{"paused with live current interest rate 0.05"},
+			setup: func(vaultAddr sdk.AccAddress) {
+				s.pauseVaultWithAccrualState(vaultAddr, false, accrualState{currentRate: "0.05"})
+			},
+		},
+		{
+			name:        "force-paused vault with a live current interest rate",
+			expBroken:   true,
+			expContains: []string{"paused with live current interest rate 0.05"},
+			setup: func(vaultAddr sdk.AccAddress) {
+				s.pauseVaultWithAccrualState(vaultAddr, true, accrualState{currentRate: "0.05"})
+			},
+		},
+		{
+			name:        "paused vault with an open interest period",
+			expBroken:   true,
+			expContains: []string{"paused with open accrual periods", fmt.Sprintf("period_start=%d", openPeriodStart)},
+			setup: func(vaultAddr sdk.AccAddress) {
+				s.pauseVaultWithAccrualState(vaultAddr, false, accrualState{periodStart: openPeriodStart})
+			},
+		},
+		{
+			name:        "paused vault with a pending payout timeout",
+			expBroken:   true,
+			expContains: []string{"paused with open accrual periods", fmt.Sprintf("period_timeout=%d", openPeriodTimeout)},
+			setup: func(vaultAddr sdk.AccAddress) {
+				s.pauseVaultWithAccrualState(vaultAddr, false, accrualState{periodStart: openPeriodStart, periodTimeout: openPeriodTimeout})
+			},
+		},
+		{
+			name:        "paused vault with an open fee period",
+			expBroken:   true,
+			expContains: []string{"paused with open accrual periods", fmt.Sprintf("fee_period_start=%d", openPeriodStart)},
+			setup: func(vaultAddr sdk.AccAddress) {
+				s.pauseVaultWithAccrualState(vaultAddr, false, accrualState{feePeriodStart: openPeriodStart, feePeriodTimeout: openPeriodTimeout})
+			},
+		},
+		{
+			name:        "force-paused vault with open periods is reported without breaking",
+			expBroken:   false,
+			expContains: []string{"1 vault(s) could not be checked", "left by a forced pause"},
+			setup: func(vaultAddr sdk.AccAddress) {
+				s.pauseVaultWithAccrualState(vaultAddr, true, accrualState{periodStart: openPeriodStart, feePeriodStart: openPeriodStart, feePeriodTimeout: openPeriodTimeout})
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			vaultAddr := s.setupBaseVault(underlyingDenom, shareDenom).GetAddress()
+			tc.setup(vaultAddr)
+
+			msg, broken := keeper.PausedAccrualInvariant(s.k)(s.ctx)
+
+			s.Require().Equal(tc.expBroken, broken, "invariant broken state mismatch, message was: %s", msg)
+			for _, want := range tc.expContains {
+				s.Require().Contains(msg, want, "invariant message should report %q", want)
+			}
+			if tc.expBroken {
+				s.Require().Contains(msg, vaultAddr.String(), "invariant message should name the offending vault")
+			}
+		})
+	}
+}
+
 func (s *TestSuite) TestAllInvariants() {
 	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
@@ -465,6 +587,15 @@ func (s *TestSuite) TestAllInvariants() {
 			expBroken:  true,
 			expSurface: func() string { return keeper.ShareSupplyInvariantRoute },
 		},
+		{
+			name: "surfaces a paused vault with a live interest rate when the other invariants hold",
+			setup: func() {
+				vault := s.setupBaseVault(underlyingDenom, shareDenom)
+				s.pauseVaultWithAccrualState(vault.GetAddress(), false, accrualState{currentRate: "0.05"})
+			},
+			expBroken:  true,
+			expSurface: func() string { return keeper.PausedAccrualInvariantRoute },
+		},
 	}
 
 	for _, tc := range tests {
@@ -491,6 +622,7 @@ func (s *TestSuite) TestRegisterInvariants_RegistersEveryRoute() {
 		keeper.TotalValueInvariantRoute,
 		keeper.ShareSupplyInvariantRoute,
 		keeper.EscrowedSharesInvariantRoute,
+		keeper.PausedAccrualInvariantRoute,
 	}
 
 	s.Require().Len(registry.routes, len(expectedRoutes), "every vault invariant should be registered")
@@ -513,6 +645,7 @@ func (s *TestSuite) TestRegisterInvariants_RoutesReachTheCrisisKeeper() {
 		keeper.TotalValueInvariantRoute,
 		keeper.ShareSupplyInvariantRoute,
 		keeper.EscrowedSharesInvariantRoute,
+		keeper.PausedAccrualInvariantRoute,
 	} {
 		invariant, ok := registered[expected]
 		s.Require().True(ok,

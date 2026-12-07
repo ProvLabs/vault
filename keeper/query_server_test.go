@@ -102,6 +102,34 @@ func (s *TestSuite) TestQueryServer_Vault() {
 			},
 		},
 		{
+			Name: "paused vault reports its frozen balance despite an outstanding fee and a live rate",
+			Setup: func() {
+				setupVaults()
+				vault, err := s.k.GetVault(s.ctx, addr1)
+				s.Require().NoError(err, "should get vault %s to stage it as paused", addr1)
+				vault.Paused = true
+				vault.PausedBalance = sdk.NewInt64Coin(underlying, 300)
+				vault.OutstandingAumFee = sdk.NewInt64Coin(underlying, 25)
+				vault.CurrentInterestRate = "0.25"
+				vault.DesiredInterestRate = "0.25"
+				vault.PeriodStart = s.ctx.BlockTime().Add(-30 * 24 * time.Hour).Unix()
+				s.Require().NoError(s.k.SetVaultAccount(s.ctx, vault), "should persist paused vault %s", addr1)
+			},
+			Req: &types.QueryVaultRequest{Id: addr1.String()},
+			ExpectedResp: &types.QueryVaultResponse{
+				Vault: *types.NewVaultAccount(authtypes.NewBaseAccountWithAddress(addr1), admin, shareDenom1, underlying, 0, 15, "", "", "", ""),
+				Principal: types.AccountBalance{
+					Address: markerAddr1.String(),
+					Coins:   sdk.NewCoins(sdk.NewInt64Coin(underlying, 100), sdk.NewInt64Coin(heldAsset, 250)),
+				},
+				Reserves: types.AccountBalance{
+					Address: addr1.String(),
+					Coins:   sdk.NewCoins(sdk.NewInt64Coin(underlying, 40)),
+				},
+				TotalVaultValue: sdk.NewInt64Coin(underlying, 300),
+			},
+		},
+		{
 			Name:               "nil request",
 			Req:                nil,
 			ExpectedErrSubstrs: []string{"id must be provided"},

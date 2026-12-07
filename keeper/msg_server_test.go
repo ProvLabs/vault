@@ -2390,86 +2390,6 @@ func (s *TestSuite) TestMsgServer_UpdateInterestRate() {
 			},
 		},
 		{
-			name:         "paused: change non-zero rate (enabled → enabled) skips reconcile and keeps period start unchanged",
-			interestRate: "4.06",
-			setup: func() {
-				setup()
-				vaultAcc, err := s.k.GetVault(s.ctx, vaultAddr)
-				s.Require().NoError(err, "failed to get vault %s", vaultAddr)
-				s.Require().NoError(s.k.UpdateInterestRates(s.ctx, vaultAcc, "4.20", "4.20"), "initial interest rate update should succeed")
-				priorStart := currentBlockTime.Unix() - 7777
-				vaultAcc.PeriodStart = priorStart
-				vaultAcc.Paused = true
-				s.Require().NoError(s.k.SetVaultAccount(s.ctx, vaultAcc), "setting vault account should succeed")
-				s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
-			},
-			postCheckArgs: postCheckArgs{
-				VaultAddress:              vaultAddr,
-				ExpectedRate:              "4.06",
-				ExpectInVerificationQueue: false,
-				ExpectedPeriodStart:       currentBlockTime.Unix() - 7777,
-			},
-			expectedEvents: sdk.Events{
-				sdk.NewEvent("provlabs.vault.v1.EventVaultInterestChange",
-					sdk.NewAttribute("current_rate", "4.06"),
-					sdk.NewAttribute("desired_rate", "4.06"),
-					sdk.NewAttribute("vault_address", vaultAddr.String()),
-				),
-			},
-		},
-		{
-			name:         "paused: enable from zero (disabled → enabled) enqueues verification, no reconcile",
-			interestRate: "1.25",
-			setup: func() {
-				setup()
-				vaultAcc, err := s.k.GetVault(s.ctx, vaultAddr)
-				s.Require().NoError(err, "failed to get vault %s", vaultAddr)
-				s.Require().NoError(s.k.UpdateInterestRates(s.ctx, vaultAcc, "0.0", "0.0"), "initial interest rate update should succeed")
-				vaultAcc.Paused = true
-				s.Require().NoError(s.k.SetVaultAccount(s.ctx, vaultAcc), "setting vault account should succeed")
-				s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
-			},
-			postCheckArgs: postCheckArgs{
-				VaultAddress:              vaultAddr,
-				ExpectedRate:              "1.25",
-				ExpectInVerificationQueue: true,
-			},
-			expectedEvents: sdk.Events{
-				sdk.NewEvent("provlabs.vault.v1.EventVaultInterestChange",
-					sdk.NewAttribute("current_rate", "1.25"),
-					sdk.NewAttribute("desired_rate", "1.25"),
-					sdk.NewAttribute("vault_address", vaultAddr.String()),
-				),
-			},
-		},
-		{
-			name:         "paused: disable interest (enabled → disabled) clears period fields and removes verification",
-			interestRate: "0.0",
-			setup: func() {
-				setup()
-				vaultAcc, err := s.k.GetVault(s.ctx, vaultAddr)
-				s.Require().NoError(err, "failed to get vault %s", vaultAddr)
-				s.Require().NoError(s.k.UpdateInterestRates(s.ctx, vaultAcc, "2.50", "2.50"), "initial interest rate update should succeed")
-				vaultAcc.PeriodStart = currentBlockTime.Unix() - 5000
-				vaultAcc.PeriodTimeout = currentBlockTime.Unix() + 3600
-				vaultAcc.Paused = true
-				s.Require().NoError(s.k.SetVaultAccount(s.ctx, vaultAcc), "setting vault account should succeed")
-				s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
-			},
-			postCheckArgs: postCheckArgs{
-				VaultAddress:              vaultAddr,
-				ExpectedRate:              types.ZeroInterestRate,
-				ExpectInVerificationQueue: false,
-			},
-			expectedEvents: sdk.Events{
-				sdk.NewEvent("provlabs.vault.v1.EventVaultInterestChange",
-					sdk.NewAttribute("current_rate", "0.0"),
-					sdk.NewAttribute("desired_rate", "0.0"),
-					sdk.NewAttribute("vault_address", vaultAddr.String()),
-				),
-			},
-		},
-		{
 			name:         "asset manager can update non-zero rate",
 			interestRate: "0.75",
 			authority:    assetMgr.String(),
@@ -2517,6 +2437,162 @@ func (s *TestSuite) TestMsgServer_UpdateInterestRate() {
 
 			testDef.expectedResponse = &types.MsgUpdateInterestRateResponse{}
 			runMsgServerTestCase(s, testDef, tc)
+		})
+	}
+}
+
+func (s *TestSuite) TestMsgServer_UpdateInterestRate_PausedVaultDefersRateToUnpause() {
+	const (
+		underlyingDenom  = "underlying"
+		shareDenom       = "vaultshares"
+		principalFunding = int64(1_000_000)
+		pausedDuration   = 30 * 24 * time.Hour
+	)
+	vaultAddr := types.GetVaultAddress(shareDenom)
+	assetManager := sdk.AccAddress("assetManagerAddr___________")
+	msgServer := keeper.NewMsgServer(s.simApp.VaultKeeper)
+
+	tests := []struct {
+		name                  string
+		rateBeforePause       string
+		forcePause            bool
+		activeRateWhilePaused string
+		outstandingAumFee     int64
+		rateAuthority         sdk.AccAddress
+		newRate               string
+		expectedDesiredRate   string
+	}{
+		{
+			name:                "outstanding AUM fee, rate raised from zero while paused",
+			rateBeforePause:     types.ZeroInterestRate,
+			outstandingAumFee:   400,
+			newRate:             "0.25",
+			expectedDesiredRate: "0.25",
+		},
+		{
+			name:                "no outstanding fee, non-zero rate changed while paused",
+			rateBeforePause:     "0.05",
+			outstandingAumFee:   0,
+			newRate:             "-0.10",
+			expectedDesiredRate: "-0.10",
+		},
+		{
+			name:                "outstanding AUM fee, non-zero rate cleared to zero while paused",
+			rateBeforePause:     "0.05",
+			outstandingAumFee:   400,
+			newRate:             "0",
+			expectedDesiredRate: types.ZeroInterestRate,
+		},
+		{
+			name:                "forced pause, rate raised from zero while paused",
+			rateBeforePause:     types.ZeroInterestRate,
+			forcePause:          true,
+			newRate:             "0.25",
+			expectedDesiredRate: "0.25",
+		},
+		{
+			name:                "asset manager changes the rate while paused",
+			rateBeforePause:     "0.05",
+			rateAuthority:       assetManager,
+			newRate:             "0.10",
+			expectedDesiredRate: "0.10",
+		},
+		{
+			name:                  "current rate left active on a paused vault is zeroed by a rate change",
+			rateBeforePause:       "0.05",
+			activeRateWhilePaused: "0.05",
+			newRate:               "0.10",
+			expectedDesiredRate:   "0.10",
+		},
+		{
+			name:                  "current rate left active on a paused vault is zeroed by clearing the rate",
+			rateBeforePause:       "0.05",
+			activeRateWhilePaused: "0.05",
+			newRate:               "0",
+			expectedDesiredRate:   types.ZeroInterestRate,
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			origCtx := s.ctx
+			defer func() { s.ctx = origCtx }()
+			s.ctx, _ = s.ctx.CacheContext()
+
+			vault := s.setupBaseVault(underlyingDenom, shareDenom)
+			s.fundPrincipal(vault, sdk.NewInt64Coin(underlyingDenom, principalFunding))
+
+			_, err := msgServer.UpdateInterestRate(s.ctx, &types.MsgUpdateInterestRateRequest{
+				Authority:    s.adminAddr.String(),
+				VaultAddress: vaultAddr.String(),
+				NewRate:      tc.rateBeforePause,
+			})
+			s.Require().NoError(err, "setting rate %s on the live vault should succeed", tc.rateBeforePause)
+
+			_, err = msgServer.PauseVault(s.ctx, &types.MsgPauseVaultRequest{
+				Authority:    s.adminAddr.String(),
+				VaultAddress: vaultAddr.String(),
+				Reason:       "maintenance",
+				Force:        tc.forcePause,
+			})
+			s.Require().NoError(err, "pausing the vault should succeed with force=%t", tc.forcePause)
+
+			pausedVault, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get vault %s after pausing", vaultAddr)
+			frozenBalance := pausedVault.PausedBalance
+			s.Require().Equal(sdk.NewInt64Coin(underlyingDenom, principalFunding), frozenBalance, "paused balance should snapshot the funded principal")
+			pausedVault.OutstandingAumFee = sdk.NewInt64Coin(underlyingDenom, tc.outstandingAumFee)
+			pausedVault.AssetManager = assetManager.String()
+			if tc.activeRateWhilePaused != "" {
+				pausedVault.CurrentInterestRate = tc.activeRateWhilePaused
+				pausedVault.DesiredInterestRate = tc.activeRateWhilePaused
+				pausedVault.PeriodStart = s.ctx.BlockTime().Add(-time.Hour).Unix()
+				s.Require().NoError(s.k.PayoutVerificationSet.Set(s.ctx, vaultAddr), "should stage payout verification membership on the paused vault")
+			}
+			s.Require().NoError(s.k.SetVaultAccount(s.ctx, pausedVault), "should persist staged paused vault with outstanding AUM fee %d and active rate %q", tc.outstandingAumFee, tc.activeRateWhilePaused)
+
+			rateAuthority := s.adminAddr
+			if tc.rateAuthority != nil {
+				rateAuthority = tc.rateAuthority
+			}
+
+			s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
+			_, err = msgServer.UpdateInterestRate(s.ctx, &types.MsgUpdateInterestRateRequest{
+				Authority:    rateAuthority.String(),
+				VaultAddress: vaultAddr.String(),
+				NewRate:      tc.newRate,
+			})
+			s.Require().NoError(err, "updating the rate to %s on the paused vault as %s should succeed", tc.newRate, rateAuthority)
+			s.requireTypedEventEmitted(types.NewEventVaultInterestChange(vaultAddr.String(), types.ZeroInterestRate, tc.expectedDesiredRate))
+
+			updatedVault, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get vault %s after the paused rate update", vaultAddr)
+			s.Assert().Equal(tc.expectedDesiredRate, updatedVault.DesiredInterestRate, "paused rate update should set the desired rate")
+			s.Assert().Equal(types.ZeroInterestRate, updatedVault.CurrentInterestRate, "paused rate update should leave the current rate at zero")
+			s.Assert().Zero(updatedVault.PeriodStart, "paused rate update should not start an interest period")
+			s.Assert().Zero(updatedVault.PeriodTimeout, "paused rate update should not set a payout timeout")
+			s.assertInPayoutVerificationQueue(vaultAddr, false)
+			s.assertInPayoutTimeoutQueue(vaultAddr, false)
+
+			unpauseTime := s.ctx.BlockTime().Add(pausedDuration)
+			s.ctx = s.ctx.WithBlockTime(unpauseTime)
+
+			estimatedValue, err := s.k.EstimateTotalVaultValue(s.ctx, updatedVault)
+			s.Require().NoError(err, "estimating the paused vault's value should succeed")
+			s.Assert().Equal(frozenBalance, estimatedValue, "paused estimate should stay at the frozen balance after %s with outstanding fee %d", pausedDuration, tc.outstandingAumFee)
+
+			_, err = msgServer.UnpauseVault(s.ctx, &types.MsgUnpauseVaultRequest{
+				Authority:    s.adminAddr.String(),
+				VaultAddress: vaultAddr.String(),
+			})
+			s.Require().NoError(err, "unpausing the vault should succeed")
+
+			resumedVault, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get vault %s after unpausing", vaultAddr)
+			s.Assert().Equal(tc.expectedDesiredRate, resumedVault.CurrentInterestRate, "unpause should activate the rate set while paused")
+			s.Assert().Equal(tc.expectedDesiredRate, resumedVault.DesiredInterestRate, "unpause should keep the desired rate set while paused")
+			s.Assert().Equal(unpauseTime.Unix(), resumedVault.PeriodStart, "interest period should start at the unpause time")
+			s.assertInPayoutVerificationQueue(vaultAddr, true)
 		})
 	}
 }

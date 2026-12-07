@@ -511,11 +511,18 @@ func (k Keeper) ConvertSharesToRedeemCoin(ctx sdk.Context, vault types.VaultAcco
 //     CalculateVaultTotalAssets, producing a best-effort TVV as of the query
 //     block. The result is floor-rounded and suitable for pro-rata calculations.
 //
-// If the vault is paused, the estimation honors the keeper’s paused logic
-// inside GetTVV.
+// If the vault is paused, it returns the frozen vault.PausedBalance amount unchanged:
+// that snapshot is already net of OutstandingAumFee and nothing accrues on it while frozen.
 //
 // Returns an sdk.Coin { Denom: vault.UnderlyingAsset, Amount: ... }.
 func (k Keeper) EstimateTotalVaultValue(ctx sdk.Context, vault *types.VaultAccount) (sdk.Coin, error) {
+	if vault.Paused {
+		frozen := vault.PausedBalance.Amount
+		if frozen.IsNil() {
+			frozen = math.ZeroInt()
+		}
+		return sdk.Coin{Denom: vault.UnderlyingAsset, Amount: frozen}, nil
+	}
 	baseAmt, err := k.GetTVV(ctx, *vault)
 	if err != nil {
 		return sdk.Coin{}, fmt.Errorf("failed to get tvv: %w", err)

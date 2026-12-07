@@ -57,7 +57,7 @@ All messages are protobuf-defined (`vault.v1`) and handled by the module’s `Ms
 | `ToggleBridge`           | Admin only                        |                   ✅ |                 ✅ | Enables/disables bridge operations; no mint/burn allowed when disabled. Configuration only, so it stays available while paused. |
 | `UpdateMinInterestRate`  | Admin only                        |                   ✅ |                 ✅ | Validates and updates the minimum allowable interest rate.                                                    |
 | `UpdateMaxInterestRate`  | Admin only                        |                   ✅ |                 ✅ | Validates and updates the maximum allowable interest rate.                                                    |
-| `UpdateInterestRate`     | Admin or Asset Manager            |                   ✅ |                 ✅ | Validates bounds, may reconcile, updates enable/disable flows.                                                |
+| `UpdateInterestRate`     | Admin or Asset Manager            |                   ✅ |                 ✅ | Validates bounds, may reconcile, updates enable/disable flows. While paused it records only the desired rate. |
 | `UpdateWithdrawalDelay`  | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the withdrawal delay for future swap-out requests.                                                    |
 | `UpdateMinSwapInValue`   | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the minimum allowed value for a swap-in operation.                                                    |
 | `UpdateMinSwapOutValue`  | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the minimum allowed value for a swap-out operation.                                                   |
@@ -224,6 +224,8 @@ Rejected when the new maximum is below the vault's desired interest rate; lower 
 Admin or Asset Manager. Updates the current and desired interest rate for a vault.
 If interest was previously enabled, triggers a reconciliation before updating.
 Transitions may enqueue or clear payout verification / timeout entries.
+
+On a **paused** vault the handler records only `desired_interest_rate`. The current rate is held at zero, the interest and fee period fields stay cleared, and the vault holds no `PayoutVerificationSet` or timeout queue entry, so nothing accrues on the frozen balance. `EventVaultInterestChange` reports the unchanged current rate alongside the new desired rate, and unpausing activates the desired rate from the unpause block time.
 
 * **Request:** `MsgUpdateInterestRateRequest { authority, vault_address, new_rate }`
 * **Response:** `MsgUpdateInterestRateResponse {}`

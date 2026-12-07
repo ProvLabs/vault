@@ -9,6 +9,7 @@ import (
 
 	"github.com/provlabs/vault/simapp"
 	"github.com/provlabs/vault/simulation"
+	"github.com/provlabs/vault/types"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
@@ -344,6 +345,30 @@ func (s *VaultSimTestSuite) TestSimulateMsgUpdateInterestRate() {
 	s.Require().NotEmpty(opMsg.Name, "operationMsg.Name")
 	s.Require().NotEmpty(opMsg.Route, "operationMsg.Route")
 	s.Require().Len(futureOps, 0, "futureOperations")
+}
+
+func (s *VaultSimTestSuite) TestSimulateMsgUpdateInterestRate_PausedVault() {
+	const shareDenom = "underlyingshare"
+	selected := s.accs[0]
+
+	err := simulation.CreateVault(s.ctx, s.app.VaultKeeper, s.app.AccountKeeper, s.app.BankKeeper, s.app.MarkerKeeper, "underlying2vx", shareDenom, selected, s.accs)
+	s.Require().NoError(err, "CreateVault should succeed for share denom %s", shareDenom)
+	s.Require().NoError(simulation.PauseVault(s.ctx, s.app.VaultKeeper, shareDenom), "PauseVault should succeed for share denom %s", shareDenom)
+
+	op := simulation.SimulateMsgUpdateInterestRate(*s.app.VaultKeeper)
+	opMsg, futureOps, err := op(s.random, s.app.BaseApp, s.ctx, s.accs, "")
+	s.Require().NoError(err, "SimulateMsgUpdateInterestRate should not error on a paused vault")
+	s.Require().True(opMsg.OK, "expected %s operation to be successful on a paused vault, but got: %s", opMsg.Name, opMsg.Comment)
+	s.Require().Len(futureOps, 0, "rate update on a paused vault should schedule no future operations")
+
+	vaultAddr := types.GetVaultAddress(shareDenom)
+	vault, err := s.app.VaultKeeper.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "should get paused vault %s after the rate update", vaultAddr)
+	s.Assert().Equal(types.ZeroInterestRate, vault.CurrentInterestRate, "paused vault should keep a zero current rate after the simulated rate update")
+	s.Assert().Zero(vault.PeriodStart, "paused vault should not start an interest period after the simulated rate update")
+	inVerificationSet, err := s.app.VaultKeeper.PayoutVerificationSet.Has(s.ctx, vaultAddr)
+	s.Require().NoError(err, "should read payout verification membership for vault %s", vaultAddr)
+	s.Assert().False(inVerificationSet, "paused vault should stay out of the payout verification set after the simulated rate update")
 }
 
 func (s *VaultSimTestSuite) TestSimulateMsgUpdateMinInterestRate() {

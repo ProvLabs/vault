@@ -103,6 +103,104 @@ func (s *TestSuite) TestKeeper_MigrateAccrualRemainderDefaults() {
 	}
 }
 
+func (s *TestSuite) TestKeeper_MigrateHaltPausedVaultAccrual() {
+	const (
+		underlyingDenom = "uylds.fcc"
+		shareDenom      = "vsharepausedaccrual"
+		liveRate        = "0.05"
+	)
+	openPeriodStart := int64(1_700_000_000)
+	openPeriodTimeout := openPeriodStart + keeper.AutoReconcileTimeout
+
+	tests := []struct {
+		name                string
+		forced              bool
+		accrual             accrualState
+		failsValidation     bool
+		expectedDesiredRate string
+	}{
+		{
+			name:                "paused vault with a live rate and an open interest period in the verification set",
+			accrual:             accrualState{currentRate: liveRate, periodStart: openPeriodStart},
+			expectedDesiredRate: liveRate,
+		},
+		{
+			name:                "paused vault with a live rate and pending payout and fee timeouts",
+			accrual:             accrualState{currentRate: liveRate, periodStart: openPeriodStart, periodTimeout: openPeriodTimeout, feePeriodStart: openPeriodStart, feePeriodTimeout: openPeriodTimeout},
+			expectedDesiredRate: liveRate,
+		},
+		{
+			name:                "force-paused vault with open periods",
+			forced:              true,
+			accrual:             accrualState{periodStart: openPeriodStart, feePeriodStart: openPeriodStart, feePeriodTimeout: openPeriodTimeout},
+			expectedDesiredRate: types.ZeroInterestRate,
+		},
+		{
+			name:                "paused vault already holding no accrual state",
+			accrual:             accrualState{},
+			expectedDesiredRate: types.ZeroInterestRate,
+		},
+		{
+			name:                "paused vault that fails validation is still halted",
+			accrual:             accrualState{periodStart: openPeriodStart},
+			failsValidation:     true,
+			expectedDesiredRate: "not-a-rate",
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			vaultAddr := s.setupBaseVault(underlyingDenom, shareDenom).GetAddress()
+			s.pauseVaultWithAccrualState(vaultAddr, tc.forced, tc.accrual)
+			if tc.failsValidation {
+				s.writeVaultDesiredRate(vaultAddr, tc.expectedDesiredRate)
+			}
+
+			for _, run := range []string{"first", "repeated"} {
+				s.Require().NoError(keeper.NewMigrator(s.simApp.VaultKeeper).Migrate3to4(s.ctx), "%s 3->4 migration should succeed", run)
+
+				migrated, err := s.k.GetVault(s.ctx, vaultAddr)
+				s.Require().NoError(err, "should get vault %s after the %s migration", vaultAddr, run)
+				s.Assert().True(migrated.Paused, "vault should stay paused after the %s migration", run)
+				s.Assert().Equal(types.ZeroInterestRate, migrated.CurrentInterestRate, "current rate should be zero after the %s migration", run)
+				s.Assert().Equal(tc.expectedDesiredRate, migrated.DesiredInterestRate, "desired rate should be kept by the %s migration", run)
+				s.Assert().Zero(migrated.PeriodStart, "interest period start should be cleared by the %s migration", run)
+				s.Assert().Zero(migrated.PeriodTimeout, "payout timeout should be cleared by the %s migration", run)
+				s.Assert().Zero(migrated.FeePeriodStart, "fee period start should be cleared by the %s migration", run)
+				s.Assert().Zero(migrated.FeePeriodTimeout, "fee timeout should be cleared by the %s migration", run)
+				s.assertInReconciliationQueues(vaultAddr, false)
+
+				msg, broken := keeper.PausedAccrualInvariant(s.k)(s.ctx)
+				s.Assert().False(broken, "paused-accrual invariant should hold after the %s migration, message was: %s", run, msg)
+			}
+		})
+	}
+}
+
+func (s *TestSuite) TestKeeper_MigrateHaltPausedVaultAccrual_LeavesLiveVaultAccruing() {
+	const (
+		underlyingDenom = "uylds.fcc"
+		shareDenom      = "vsharelive"
+		liveRate        = "0.05"
+	)
+	vaultAddr := s.setupBaseVault(underlyingDenom, shareDenom).GetAddress()
+	_, err := keeper.NewMsgServer(s.simApp.VaultKeeper).UpdateInterestRate(s.ctx, &types.MsgUpdateInterestRateRequest{
+		Authority: s.adminAddr.String(), VaultAddress: vaultAddr.String(), NewRate: liveRate,
+	})
+	s.Require().NoError(err, "enabling interest on the live vault should succeed")
+	before, err := s.k.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "should get live vault %s before the migration", vaultAddr)
+
+	s.Require().NoError(keeper.NewMigrator(s.simApp.VaultKeeper).Migrate3to4(s.ctx), "3->4 migration should succeed")
+
+	after, err := s.k.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "should get live vault %s after the migration", vaultAddr)
+	s.Assert().Equal(before, after, "migration should not change an unpaused vault")
+	s.assertInPayoutVerificationQueue(vaultAddr, true)
+	s.assertInFeeTimeoutQueue(vaultAddr, true)
+}
+
 func (s *TestSuite) TestVaultModule_RunMigrations() {
 	underlying := "uylds.fcc"
 	zeroDec := sdkmath.LegacyZeroDec().String()

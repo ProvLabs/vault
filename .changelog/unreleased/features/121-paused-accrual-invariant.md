@@ -1,0 +1,1 @@
+* Registered a `paused-accrual` invariant asserting that no paused vault carries a live current interest rate or an open interest or fee accrual period [#121](https://github.com/ProvLabs/vault-internal/issues/121).

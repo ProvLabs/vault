@@ -139,11 +139,16 @@ func (k Keeper) haltVaultAccrual(ctx sdk.Context, vault *types.VaultAccount) err
 
 	write()
 
+	clearAccrualPeriods(vault)
+	return nil
+}
+
+// clearAccrualPeriods zeroes a vault's interest and fee period fields in memory.
+func clearAccrualPeriods(vault *types.VaultAccount) {
 	vault.PeriodStart = 0
 	vault.PeriodTimeout = 0
 	vault.FeePeriodStart = 0
 	vault.FeePeriodTimeout = 0
-	return nil
 }
 
 // ReschedulePayoutTimeout updates a vault's payout timeout to the next window (now + AutoReconcileTimeout)

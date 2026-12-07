@@ -796,26 +796,78 @@ func (s *TestSuite) TestGetTVV_MixedPricedAndUnpricedHeldBalances() {
 }
 
 func (s *TestSuite) TestEstimateTotalVaultValue_Paused() {
-	underlyingDenom := "uylds.fcc"
-	shareDenom := "vshare"
+	const (
+		underlyingDenom = "uylds.fcc"
+		shareDenom      = "vshare"
+	)
+	frozenBalance := sdk.NewInt64Coin(underlyingDenom, 1_000_000)
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
+	s.fundPrincipal(vault, sdk.NewInt64Coin(underlyingDenom, 9_999))
 
-	s.Require().NoError(s.sendCoinsBypass(markertypes.WithBypass(s.ctx), s.adminAddr, vault.PrincipalMarkerAddress(), sdk.NewCoins(
-		sdk.NewInt64Coin(underlyingDenom, 9999),
-	)), "funding principal should succeed")
-	s.Require().NoError(s.k.BankKeeper.SendCoins(s.ctx, s.adminAddr, vault.GetAddress(), sdk.NewCoins(
-		sdk.NewInt64Coin(underlyingDenom, 100),
-	)), "funding reserves should succeed")
+	tests := []struct {
+		name              string
+		pausedBalance     sdk.Coin
+		outstandingAumFee int64
+		currentRate       string
+		periodAge         time.Duration
+		feePeriodAge      time.Duration
+		expectedValue     sdk.Coin
+	}{
+		{
+			name:          "no liabilities and no accrual state",
+			pausedBalance: frozenBalance,
+			currentRate:   types.ZeroInterestRate,
+			expectedValue: frozenBalance,
+		},
+		{
+			name:              "outstanding AUM fee is not subtracted from the frozen balance",
+			pausedBalance:     frozenBalance,
+			outstandingAumFee: 10,
+			currentRate:       types.ZeroInterestRate,
+			expectedValue:     frozenBalance,
+		},
+		{
+			name:          "live interest rate and elapsed period do not project interest",
+			pausedBalance: frozenBalance,
+			currentRate:   "0.25",
+			periodAge:     30 * 24 * time.Hour,
+			expectedValue: frozenBalance,
+		},
+		{
+			name:          "elapsed fee period does not accrue an AUM fee",
+			pausedBalance: frozenBalance,
+			currentRate:   types.ZeroInterestRate,
+			feePeriodAge:  30 * 24 * time.Hour,
+			expectedValue: frozenBalance,
+		},
+		{
+			name:          "unset paused balance reports zero in the underlying asset",
+			pausedBalance: sdk.Coin{},
+			currentRate:   types.ZeroInterestRate,
+			expectedValue: sdk.NewInt64Coin(underlyingDenom, 0),
+		},
+	}
 
-	vault.Paused = true
-	vault.PausedBalance = sdk.NewInt64Coin(underlyingDenom, 42)
-	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			paused := vault.Clone()
+			paused.Paused = true
+			paused.PausedBalance = tc.pausedBalance
+			paused.OutstandingAumFee = sdk.NewInt64Coin(underlyingDenom, tc.outstandingAumFee)
+			paused.CurrentInterestRate = tc.currentRate
+			if tc.periodAge > 0 {
+				paused.PeriodStart = s.ctx.BlockTime().Add(-tc.periodAge).Unix()
+			}
+			if tc.feePeriodAge > 0 {
+				paused.FeePeriodStart = s.ctx.BlockTime().Add(-tc.feePeriodAge).Unix()
+			}
 
-	testKeeper := s.k
-	estimatedTVV, err := testKeeper.EstimateTotalVaultValue(s.ctx, vault)
+			estimatedTVV, err := s.k.EstimateTotalVaultValue(s.ctx, paused)
 
-	s.Require().NoError(err, "estimation should not error when paused")
-	s.Require().Equal(vault.PausedBalance, estimatedTVV, "estimated TVV should equal PausedBalance when vault is paused")
+			s.Require().NoError(err, "estimation should not error when paused")
+			s.Assert().Equal(tc.expectedValue.String(), estimatedTVV.String(), "estimated TVV should be the frozen paused balance for case %q", tc.name)
+		})
+	}
 }
 
 func (s *TestSuite) TestEstimateTotalVaultValue_SingleAsset() {

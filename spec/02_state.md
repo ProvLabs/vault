@@ -218,6 +218,7 @@ Each route resolves the vault lookup the same way every other consumer does, so 
 | `total-value` | Each vault's materialized total value equals the value derived by walking its NAV table and principal balances. Drift means some mutation path failed to report its change, so share pricing is running off a stale number. A vault whose walk cannot produce a number at all is logged and passed over, since there is no reference to compare against. |
 | `share-supply` | No vault's local share supply exceeds its `total_shares`. `total_shares` is the cross-chain supply-of-record that bridge mints are gated on, so local supply overtaking it means the bridge can mint shares nothing backs. |
 | `escrowed-shares` | A vault holds at least the shares its pending swap-outs account for. A shortfall means a payout can no longer be honored from escrow. A surplus is tolerated: share transfers to the vault account are unrestricted, so anyone can create one with a bank send. |
+| `paused-accrual` | No paused vault carries a live `current_interest_rate` or an open interest or fee accrual period. Either means some path armed accrual on a frozen vault. Open periods left by a forced or automatic pause are reported without breaking the invariant, because those pauses tolerate a failed queue removal; a live rate is a violation on any paused vault. |
 
 ---
 
@@ -246,6 +247,6 @@ Validation deliberately does not require that *every* vault with an open accrual
 
 ### State Migration (v3 → v4)
 
-The module's consensus version 3→4 migration normalizes the accrual dust remainders on every vault: `interest_remainder` and `fee_remainder` fields decoded as the legacy empty string become an explicit zero. Runtime code treats empty as zero regardless, so this is normalization rather than a behavior change; a vault the normalization cannot persist is logged and skipped rather than failing the upgrade. It also seeds the `max_aum_fee_bips` param at 100 bps, or at `default_aum_fee_bips` if that is higher, and leaves every vault's `aum_fee_bips` as it was. No funds move.
+The module's consensus version 3→4 migration normalizes the accrual dust remainders on every vault: `interest_remainder` and `fee_remainder` fields decoded as the legacy empty string become an explicit zero. Runtime code treats empty as zero regardless, so this is normalization rather than a behavior change; a vault the normalization cannot persist is logged and skipped rather than failing the upgrade. It halts accrual on every paused vault: `current_interest_rate` is set to zero, the interest and fee period fields are cleared, and the vault's payout verification, payout timeout, and fee timeout entries are removed, so the `paused-accrual` invariant holds from the first block after the upgrade. `desired_interest_rate` is kept, so unpausing resumes at it; a paused vault that fails validation is still written. It also seeds the `max_aum_fee_bips` param at 100 bps, or at `default_aum_fee_bips` if that is higher, and leaves every vault's `aum_fee_bips` as it was. No funds move.
 
 ---

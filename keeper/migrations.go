@@ -45,6 +45,45 @@ func (k Keeper) migrateAccrualRemainderDefaults(ctx sdk.Context) {
 	}
 }
 
+// migrateHaltPausedVaultAccrual zeroes the current interest rate and accrual periods of every
+// paused vault and removes its reconciliation queue entries, the state the paused-accrual
+// invariant requires. The desired rate is kept so unpausing resumes at it. Idempotent.
+//
+// A vault that fails validation is still written, unvalidated, so no paused vault is left
+// carrying accrual state.
+func (k Keeper) migrateHaltPausedVaultAccrual(ctx sdk.Context) error {
+	vaults, _, err := k.resolveVaults(ctx, "halting paused vault accrual")
+	if err != nil {
+		return err
+	}
+
+	for i := range vaults {
+		vault := &vaults[i]
+		if !vault.Paused {
+			continue
+		}
+
+		if err := k.haltVaultAccrual(ctx, vault); err != nil {
+			k.getLogger(ctx).Error("failed to remove paused vault from reconciliation queues; clearing its accrual periods anyway",
+				"vault", vault.Address,
+				"err", err,
+			)
+			clearAccrualPeriods(vault)
+		}
+		vault.CurrentInterestRate = types.ZeroInterestRate
+
+		if err := k.SetVaultAccount(ctx, vault); err != nil {
+			k.getLogger(ctx).Error("paused vault fails current validation; persisting halted accrual without validation",
+				"vault", vault.Address,
+				"err", err,
+			)
+			k.AuthKeeper.SetAccount(ctx, vault)
+		}
+	}
+
+	return nil
+}
+
 // migrateSeedMaxAumFeeBips sets the max_aum_fee_bips param, which reads as zero on a chain that
 // predates it, to DefaultMaxAumFeeBips or to default_aum_fee_bips when that is higher, so the
 // stored params stay valid. A chain with no stored params gets the defaults. Vault fee rates are

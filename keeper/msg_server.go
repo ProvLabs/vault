@@ -185,6 +185,9 @@ func (k msgServer) UpdateMaxInterestRate(goCtx context.Context, msg *types.MsgUp
 }
 
 // UpdateInterestRate updates the interest rate for a vault.
+//
+// On a paused vault it records DesiredInterestRate, holds CurrentInterestRate at zero, and
+// leaves accrual halted; resumeVault applies the desired rate on unpause.
 func (k msgServer) UpdateInterestRate(goCtx context.Context, msg *types.MsgUpdateInterestRateRequest) (*types.MsgUpdateInterestRateResponse, error) {
 	ctx := sdk.UnwrapSDKContext(goCtx)
 
@@ -215,13 +218,23 @@ func (k msgServer) UpdateInterestRate(goCtx context.Context, msg *types.MsgUpdat
 		msg.NewRate = types.ZeroInterestRate
 	}
 
+	if vault.Paused {
+		if err = k.haltVaultAccrual(ctx, vault); err != nil {
+			return nil, fmt.Errorf("failed to halt accrual on paused vault: %w", err)
+		}
+		if err = k.UpdateInterestRates(ctx, vault, types.ZeroInterestRate, msg.NewRate); err != nil {
+			return nil, fmt.Errorf("failed to update desired interest rate on paused vault: %w", err)
+		}
+		return &types.MsgUpdateInterestRateResponse{}, nil
+	}
+
 	curRate, err := sdkmath.LegacyNewDecFromStr(vault.CurrentInterestRate)
 	if err != nil {
 		return nil, fmt.Errorf("invalid current rate: %w", err)
 	}
 
 	prevEnabled := vault.InterestEnabled()
-	if !curRate.IsZero() && !vault.Paused {
+	if !curRate.IsZero() {
 		if err := k.reconcileVault(ctx, vault); err != nil {
 			return nil, fmt.Errorf("failed to reconcile before rate change: %w", err)
 		}

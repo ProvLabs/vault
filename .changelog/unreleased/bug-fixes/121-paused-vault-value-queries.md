@@ -1,0 +1,1 @@
+* Report a paused vault's frozen `PausedBalance` unchanged from the `Vault` query instead of subtracting `OutstandingAumFee` a second time or projecting interest onto it [#121](https://github.com/ProvLabs/vault-internal/issues/121).

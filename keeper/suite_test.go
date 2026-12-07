@@ -1420,6 +1420,53 @@ func (s *TestSuite) pauseVaultBy(vaultAddr sdk.AccAddress, pausedBy string, forc
 	return vault
 }
 
+// accrualState is the interest and fee accrual state pauseVaultWithAccrualState writes onto a
+// paused vault. An empty currentRate leaves the zero rate the pause set.
+type accrualState struct {
+	currentRate      string
+	periodStart      int64
+	periodTimeout    int64
+	feePeriodStart   int64
+	feePeriodTimeout int64
+}
+
+// pauseVaultWithAccrualState pauses a vault through the PauseVault handler, then writes accrual
+// state onto it without validation and files the queue entries that state implies: a payout or fee
+// timeout entry for a non-zero timeout, and payout verification membership for an open interest
+// period with no timeout. It stages the paused vaults the paused-accrual invariant must catch.
+func (s *TestSuite) pauseVaultWithAccrualState(vaultAddr sdk.AccAddress, forced bool, accrual accrualState) *types.VaultAccount {
+	_, err := keeper.NewMsgServer(s.simApp.VaultKeeper).PauseVault(s.ctx, &types.MsgPauseVaultRequest{
+		Authority:    s.adminAddr.String(),
+		VaultAddress: vaultAddr.String(),
+		Reason:       "staged pause",
+		Force:        forced,
+	})
+	s.Require().NoError(err, "pausing vault %s with force=%t should succeed", vaultAddr, forced)
+
+	vault, err := s.k.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "should get paused vault %s to stage its accrual state", vaultAddr)
+	if accrual.currentRate != "" {
+		vault.CurrentInterestRate = accrual.currentRate
+		vault.DesiredInterestRate = accrual.currentRate
+	}
+	vault.PeriodStart = accrual.periodStart
+	vault.PeriodTimeout = accrual.periodTimeout
+	vault.FeePeriodStart = accrual.feePeriodStart
+	vault.FeePeriodTimeout = accrual.feePeriodTimeout
+	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+
+	if accrual.periodTimeout != 0 {
+		s.Require().NoError(s.k.PayoutTimeoutQueue.Enqueue(s.ctx, accrual.periodTimeout, vaultAddr), "should enqueue payout timeout %d for vault %s", accrual.periodTimeout, vaultAddr)
+	}
+	if accrual.feePeriodTimeout != 0 {
+		s.Require().NoError(s.k.FeeTimeoutQueue.Enqueue(s.ctx, accrual.feePeriodTimeout, vaultAddr), "should enqueue fee timeout %d for vault %s", accrual.feePeriodTimeout, vaultAddr)
+	}
+	if accrual.periodStart != 0 && accrual.periodTimeout == 0 {
+		s.Require().NoError(s.k.PayoutVerificationSet.Set(s.ctx, vaultAddr), "should add vault %s to the payout verification set", vaultAddr)
+	}
+	return vault
+}
+
 // setNAVAuthority points the vault's NAV authority at a dedicated address, separating
 // pricing from vault management the way a vault running an external pricing oracle does.
 func (s *TestSuite) setNAVAuthority(vaultAddr sdk.AccAddress, authority string) *types.VaultAccount {

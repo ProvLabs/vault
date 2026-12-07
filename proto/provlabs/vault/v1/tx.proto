@@ -38,6 +38,7 @@ service Msg {
   rpc UpdateMaxInterestRate(MsgUpdateMaxInterestRateRequest) returns (MsgUpdateMaxInterestRateResponse);
 
   // UpdateInterestRate allows the interest admin to update the current annual interest rate within limits.
+  // On a paused vault it records only the desired rate, which takes effect on unpause.
   rpc UpdateInterestRate(MsgUpdateInterestRateRequest) returns (MsgUpdateInterestRateResponse);
 
   // UpdateWithdrawalDelay allows updating the withdrawal delay for a vault.

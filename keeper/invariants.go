@@ -20,6 +20,7 @@ const (
 	TotalValueInvariantRoute     = "total-value"
 	ShareSupplyInvariantRoute    = "share-supply"
 	EscrowedSharesInvariantRoute = "escrowed-shares"
+	PausedAccrualInvariantRoute  = "paused-accrual"
 )
 
 // invariantChecks is the one list of the module's invariants, so registration and AllInvariants
@@ -31,6 +32,7 @@ var invariantChecks = []struct {
 	{TotalValueInvariantRoute, checkTotalValue},
 	{ShareSupplyInvariantRoute, checkShareSupply},
 	{EscrowedSharesInvariantRoute, checkEscrowedShares},
+	{PausedAccrualInvariantRoute, checkPausedAccrual},
 }
 
 // RegisterInvariants registers the vault module's invariants.
@@ -76,6 +78,15 @@ func ShareSupplyInvariant(k Keeper) sdk.Invariant {
 // create one with a bank send, and halting on that would be externally triggerable.
 func EscrowedSharesInvariant(k Keeper) sdk.Invariant {
 	return vaultInvariant(k, EscrowedSharesInvariantRoute, checkEscrowedShares)
+}
+
+// PausedAccrualInvariant checks that no paused vault carries a live interest rate or an open
+// interest or fee accrual period. Either means a path armed accrual on a frozen vault.
+//
+// Open periods on a forced pause are reported without breaking the invariant: forcePauseVault and
+// autoPauseVault tolerate a failed haltVaultAccrual, which leaves them set.
+func PausedAccrualInvariant(k Keeper) sdk.Invariant {
+	return vaultInvariant(k, PausedAccrualInvariantRoute, checkPausedAccrual)
 }
 
 // vaultCheck reports how one vault violates an invariant, or an empty violation when it holds. It
@@ -223,4 +234,27 @@ func checkEscrowedShares(ctx sdk.Context, k Keeper, vault types.VaultAccount) (s
 	}
 
 	return "", ""
+}
+
+// checkPausedAccrual reports a paused vault that still has a live current interest rate or open
+// accrual periods.
+func checkPausedAccrual(_ sdk.Context, _ Keeper, vault types.VaultAccount) (string, string) {
+	if !vault.Paused {
+		return "", ""
+	}
+	addr := vault.GetAddress()
+
+	if vault.InterestEnabled() {
+		return fmt.Sprintf("\tvault %s: paused with live current interest rate %s", addr, vault.CurrentInterestRate), ""
+	}
+
+	if vault.PeriodStart == 0 && vault.PeriodTimeout == 0 && vault.FeePeriodStart == 0 && vault.FeePeriodTimeout == 0 {
+		return "", ""
+	}
+	openPeriods := fmt.Sprintf("\tvault %s: paused with open accrual periods (period_start=%d period_timeout=%d fee_period_start=%d fee_period_timeout=%d)",
+		addr, vault.PeriodStart, vault.PeriodTimeout, vault.FeePeriodStart, vault.FeePeriodTimeout)
+	if vault.PausedForced {
+		return "", openPeriods + " left by a forced pause"
+	}
+	return openPeriods, ""
 }

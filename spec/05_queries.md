@@ -54,6 +54,7 @@ Returns configuration **and live balances** for a specific vault.
 **Notes**
 - This endpoint resolves the share marker by **share denom**, then reports principal (marker) and reserve (vault) balances.
 - Use this to show current funding, e.g., assets backing shares and interest reserves.
+- For a **paused** vault, `total_vault_value` is the frozen `paused_balance` exactly as captured at pause time. That snapshot is already net of `outstanding_aum_fee`, and no interest or AUM fee is projected onto it.
 
 ---
 

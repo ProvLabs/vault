@@ -21,10 +21,13 @@ func NewMigrator(k *Keeper) Migrator {
 }
 
 // Migrate3to4 advances the vault module from ConsensusVersion 3 to 4 by normalizing the
-// legacy empty accrual remainder fields on every VaultAccount to an explicit zero and seeding
-// the max_aum_fee_bips param.
+// legacy empty accrual remainder fields on every VaultAccount to an explicit zero, halting
+// accrual on every paused vault, and seeding the max_aum_fee_bips param.
 func (m Migrator) Migrate3to4(ctx sdk.Context) error {
 	m.keeper.migrateAccrualRemainderDefaults(ctx)
+	if err := m.keeper.migrateHaltPausedVaultAccrual(ctx); err != nil {
+		return fmt.Errorf("failed to halt accrual on paused vaults: %w", err)
+	}
 	if err := m.keeper.migrateSeedMaxAumFeeBips(ctx); err != nil {
 		return fmt.Errorf("failed to seed max aum fee bips param: %w", err)
 	}

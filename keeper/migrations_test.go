@@ -172,16 +172,25 @@ func (s *TestSuite) TestKeeper_MigrateLegacySwapLimits() {
 			expected: swapLimits{minSwapIn: "1", maxSwapIn: "1000000", minSwapOut: "2", maxSwapOut: "511"},
 		},
 		{
-			name:             "leading-zero minimum that now exceeds a converted hexadecimal maximum leaves the vault unchanged",
-			legacy:           swapLimits{minSwapIn: "0100", maxSwapIn: "0x50"},
-			expected:         swapLimits{minSwapIn: "0100", maxSwapIn: "0x50"},
-			expectedWriteErr: "invalid max value",
+			name:     "leading-zero minimum that base-10 would put above a hexadecimal maximum keeps its legacy octal value",
+			legacy:   swapLimits{minSwapIn: "0100", maxSwapIn: "0x50"},
+			expected: swapLimits{minSwapIn: "64", maxSwapIn: "80"},
 		},
 		{
-			name:             "leading-zero minimum that now exceeds a decimal maximum leaves the vault unchanged",
-			legacy:           swapLimits{minSwapIn: "0100", maxSwapIn: "70"},
-			expected:         swapLimits{minSwapIn: "0100", maxSwapIn: "70"},
-			expectedWriteErr: "min value 0100 cannot be greater than max value 70",
+			name:     "leading-zero minimum that base-10 would put above a decimal maximum keeps its legacy octal value",
+			legacy:   swapLimits{minSwapOut: "0100", maxSwapOut: "70"},
+			expected: swapLimits{minSwapOut: "64", maxSwapOut: "70"},
+		},
+		{
+			name:     "inverted swap-in pair falls back to legacy values while the swap-out pair converts normally",
+			legacy:   swapLimits{minSwapIn: "0100", maxSwapIn: "70", minSwapOut: "0100", maxSwapOut: "0x100"},
+			expected: swapLimits{minSwapIn: "64", maxSwapIn: "70", minSwapOut: "0100", maxSwapOut: "256"},
+		},
+		{
+			name:             "limit unreadable in any base leaves the vault unchanged, including its convertible limits",
+			legacy:           swapLimits{minSwapIn: "not-a-number", maxSwapIn: "0x50"},
+			expected:         swapLimits{minSwapIn: "not-a-number", maxSwapIn: "0x50"},
+			expectedWriteErr: "invalid min value",
 		},
 	}
 

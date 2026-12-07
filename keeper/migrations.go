@@ -15,6 +15,9 @@ import (
 // migrateLegacySwapLimits rewrites every stored swap limit that is not a plain decimal literal
 // in canonical base-10, at the value the base-detecting math.NewIntFromString gave it. A vault
 // it cannot convert or persist is logged and skipped. Idempotent.
+//
+// A min and max pair that the base-10 reading of a leading-zero limit would invert is stored
+// at the values math.NewIntFromString gave both, so every limit pair valid before stays valid.
 func (k Keeper) migrateLegacySwapLimits(ctx sdk.Context) {
 	for _, acc := range k.AuthKeeper.GetAllAccounts(ctx) {
 		vault, ok := acc.(*types.VaultAccount)
@@ -52,41 +55,76 @@ func (k Keeper) migrateLegacySwapLimits(ctx sdk.Context) {
 	}
 }
 
-// normalizeLegacySwapLimits rewrites the vault's four swap limits with legacySwapLimitToDecimal
-// and reports whether any of them changed.
+// normalizeLegacySwapLimits rewrites the vault's swap-in and swap-out limit pairs with
+// normalizeLegacySwapLimitPair and reports whether any limit changed.
 func normalizeLegacySwapLimits(vault *types.VaultAccount) (bool, error) {
-	limits := []struct {
-		field string
-		value *string
+	pairs := []struct {
+		name     string
+		minLimit *string
+		maxLimit *string
 	}{
-		{"min swap in value", &vault.MinSwapInValue},
-		{"max swap in value", &vault.MaxSwapInValue},
-		{"min swap out value", &vault.MinSwapOutValue},
-		{"max swap out value", &vault.MaxSwapOutValue},
+		{"swap in", &vault.MinSwapInValue, &vault.MaxSwapInValue},
+		{"swap out", &vault.MinSwapOutValue, &vault.MaxSwapOutValue},
 	}
 
 	changed := false
-	for _, limit := range limits {
-		normalized, err := legacySwapLimitToDecimal(*limit.value)
+	for _, pair := range pairs {
+		pairChanged, err := normalizeLegacySwapLimitPair(pair.minLimit, pair.maxLimit)
 		if err != nil {
-			return false, fmt.Errorf("failed to normalize %s: %w", limit.field, err)
+			return false, fmt.Errorf("failed to normalize %s limits: %w", pair.name, err)
 		}
-		if normalized != *limit.value {
-			*limit.value = normalized
-			changed = true
-		}
+		changed = changed || pairChanged
 	}
 	return changed, nil
 }
 
+// normalizeLegacySwapLimitPair rewrites one min and max pair with legacySwapLimitToDecimal,
+// falling back to legacySwapLimitValue for both when the result fails ValidateSwapLimits, and
+// reports whether either limit changed.
+func normalizeLegacySwapLimitPair(minLimit, maxLimit *string) (bool, error) {
+	normalizedMin, normalizedMax, err := convertSwapLimitPair(legacySwapLimitToDecimal, *minLimit, *maxLimit)
+	if err != nil {
+		return false, err
+	}
+	if types.ValidateSwapLimits(normalizedMin, normalizedMax) != nil {
+		normalizedMin, normalizedMax, err = convertSwapLimitPair(legacySwapLimitValue, *minLimit, *maxLimit)
+		if err != nil {
+			return false, err
+		}
+	}
+
+	changed := normalizedMin != *minLimit || normalizedMax != *maxLimit
+	*minLimit, *maxLimit = normalizedMin, normalizedMax
+	return changed, nil
+}
+
+// convertSwapLimitPair applies convert to a min and max swap limit.
+func convertSwapLimitPair(convert func(string) (string, error), minLimit, maxLimit string) (string, string, error) {
+	convertedMin, err := convert(minLimit)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to convert min value: %w", err)
+	}
+	convertedMax, err := convert(maxLimit)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to convert max value: %w", err)
+	}
+	return convertedMin, convertedMax, nil
+}
+
 // legacySwapLimitToDecimal returns limit unchanged when it is empty or a plain decimal literal,
-// and otherwise the canonical base-10 form of the value math.NewIntFromString reads from it.
+// and otherwise its legacySwapLimitValue.
 func legacySwapLimitToDecimal(limit string) (string, error) {
+	if _, err := types.ParseIntString("swap limit", limit); limit == "" || err == nil {
+		return limit, nil
+	}
+	return legacySwapLimitValue(limit)
+}
+
+// legacySwapLimitValue returns the canonical base-10 form of the value math.NewIntFromString
+// reads from limit, leaving an empty limit empty.
+func legacySwapLimitValue(limit string) (string, error) {
 	if limit == "" {
 		return "", nil
-	}
-	if _, err := types.ParseIntString("swap limit", limit); err == nil {
-		return limit, nil
 	}
 	legacyValue, ok := math.NewIntFromString(limit)
 	if !ok {

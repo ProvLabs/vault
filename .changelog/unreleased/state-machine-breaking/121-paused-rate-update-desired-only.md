@@ -1,1 +1,1 @@
-* `UpdateInterestRate` on a paused vault now records only the desired rate, leaving the current rate at zero and the vault out of the `PayoutVerificationSet` until it is unpaused [#121](https://github.com/ProvLabs/vault-internal/issues/121).
+* `UpdateInterestRate` on a paused vault now records only the desired rate, leaving the current rate at zero and the vault out of the `PayoutVerificationSet` until it is unpaused [PR 275](https://github.com/provlabs/vault/pull/275).

@@ -1,1 +1,1 @@
-* `CreateVault` adopts deposit-protected `Proposed` share markers the signer administers and unused base or vesting accounts at the vault address, and moves balances already at the share marker address into the vault account [#100](https://github.com/provlabs/vault/issues/100).
+* `CreateVault` adopts deposit-protected `Proposed` share markers the signer administers and unused base or vesting accounts at the vault address, and moves balances already at the share marker address into the vault account [PR 275](https://github.com/provlabs/vault/pull/275).

@@ -1,1 +1,1 @@
-* Correct the spec and godocs on NAV write paths, the v1→v2 AUM fee fallback, and interest accrual on gross TVV [#69](https://github.com/provlabs/vault/issues/69), [#84](https://github.com/provlabs/vault/issues/84).
+* Correct the spec and godocs on NAV write paths, the v1→v2 AUM fee fallback, and interest accrual on gross TVV [PR 275](https://github.com/provlabs/vault/pull/275).

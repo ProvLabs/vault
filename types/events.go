@@ -47,6 +47,15 @@ func NewEventVaultCreated(vault *VaultAccount) *EventVaultCreated {
 	}
 }
 
+// NewEventShareMarkerAdopted creates a new EventShareMarkerAdopted event.
+func NewEventShareMarkerAdopted(vault *VaultAccount, authority string) *EventShareMarkerAdopted {
+	return &EventShareMarkerAdopted{
+		VaultAddress: vault.GetAddress().String(),
+		ShareDenom:   vault.TotalShares.Denom,
+		Authority:    authority,
+	}
+}
+
 // NewEventSwapIn creates a new EventSwapIn event.
 func NewEventSwapIn(vaultAddress, owner string, amountIn, sharesReceived sdk.Coin) *EventSwapIn {
 	return &EventSwapIn{
@@ -321,7 +330,7 @@ func NewEventWithdrawalDelayUpdated(vaultAddress, authority string, withdrawalDe
 }
 
 // NewEventVaultFeeCollected creates a new EventVaultFeeCollected event.
-func NewEventVaultFeeCollected(vaultAddress string, collected, requested, aumSnapshot, outstanding sdk.Coin, duration int64) *EventVaultFeeCollected {
+func NewEventVaultFeeCollected(vaultAddress string, collected, requested, aumSnapshot, outstanding, forfeited sdk.Coin, duration int64) *EventVaultFeeCollected {
 	return &EventVaultFeeCollected{
 		VaultAddress:      vaultAddress,
 		CollectedAmount:   collected.String(),
@@ -329,6 +338,7 @@ func NewEventVaultFeeCollected(vaultAddress string, collected, requested, aumSna
 		AumSnapshot:       aumSnapshot.String(),
 		DurationSeconds:   duration,
 		OutstandingAmount: outstanding.String(),
+		ForfeitedAmount:   forfeited.String(),
 	}
 }
 
@@ -381,6 +391,15 @@ func NewEventMaxSwapOutValueUpdated(vaultAddress, authority, maxSwapOut string) 
 		VaultAddress: vaultAddress,
 		Authority:    authority,
 		MaxSwapOut:   maxSwapOut,
+	}
+}
+
+// NewEventMaxTotalValueUpdated creates a new EventMaxTotalValueUpdated event.
+func NewEventMaxTotalValueUpdated(vaultAddress, authority, maxTotalValue string) *EventMaxTotalValueUpdated {
+	return &EventMaxTotalValueUpdated{
+		VaultAddress:  vaultAddress,
+		Authority:     authority,
+		MaxTotalValue: maxTotalValue,
 	}
 }
 

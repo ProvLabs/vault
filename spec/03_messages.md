@@ -23,6 +23,7 @@ All messages are protobuf-defined (`vault.v1`) and handled by the module’s `Ms
 - [UpdateMinSwapOutValue](#updateminswapoutvalue)
 - [UpdateMaxSwapInValue](#updatemaxswapinvalue)
 - [UpdateMaxSwapOutValue](#updatemaxswapoutvalue)
+- [UpdateMaxTotalValue](#updatemaxtotalvalue)
 - [ToggleSwapIn](#toggleswapin)
 - [ToggleSwapOut](#toggleswapout)
 - [DepositInterestFunds](#depositinterestfunds)
@@ -56,12 +57,13 @@ All messages are protobuf-defined (`vault.v1`) and handled by the module’s `Ms
 | `ToggleBridge`           | Admin only                        |                   ✅ |                 ✅ | Enables/disables bridge operations; no mint/burn allowed when disabled. Configuration only, so it stays available while paused. |
 | `UpdateMinInterestRate`  | Admin only                        |                   ✅ |                 ✅ | Validates and updates the minimum allowable interest rate.                                                    |
 | `UpdateMaxInterestRate`  | Admin only                        |                   ✅ |                 ✅ | Validates and updates the maximum allowable interest rate.                                                    |
-| `UpdateInterestRate`     | Admin or Asset Manager            |                   ✅ |                 ✅ | Validates bounds, may reconcile, updates enable/disable flows.                                                |
+| `UpdateInterestRate`     | Admin or Asset Manager            |                   ✅ |                 ✅ | Validates bounds, may reconcile, updates enable/disable flows. While paused it records only the desired rate. |
 | `UpdateWithdrawalDelay`  | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the withdrawal delay for future swap-out requests.                                                    |
 | `UpdateMinSwapInValue`   | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the minimum allowed value for a swap-in operation.                                                    |
 | `UpdateMinSwapOutValue`  | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the minimum allowed value for a swap-out operation.                                                   |
 | `UpdateMaxSwapInValue`   | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the maximum allowed value for a swap-in operation.                                                    |
 | `UpdateMaxSwapOutValue`  | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the maximum allowed value for a swap-out operation.                                                   |
+| `UpdateMaxTotalValue`    | Admin or Asset Manager            |                   ✅ |                 ✅ | Updates the cap on net total vault value that swap-ins may reach.                                             |
 | `ToggleSwapIn`           | Admin only                        |                   ✅ |                 ✅ | Allows enabling or disabling swap-in operations.                                                              |
 | `ToggleSwapOut`          | Admin only                        |                   ✅ |                 ✅ | Allows enabling or disabling swap-out operations.                                                             |
 | `DepositInterestFunds`   | Admin or Asset Manager            |                   ✅ |                 ✅ | Underlying denom only; rejects a depositor on the underlying deny list; reconciles after deposit.                                                              |
@@ -70,7 +72,7 @@ All messages are protobuf-defined (`vault.v1`) and handled by the module’s `Ms
 | `WithdrawPrincipalFunds` | Admin or Asset Manager            |                   ❌ |                 ✅ | Requires vault to be paused; reconciles then withdraw from principal marker.                                  |
 | `ExpeditePendingSwapOut` | Admin or Asset Manager            |                   ✅ |                 ✅ | No pause gating;                                                                                              |
 | `PauseVault`             | Admin, Asset Manager, or NAV authority |              ✅ |                 ❌ | Strict by default: reconciles, snapshots `PausedBalance`, sets paused; aborts if reconcile/valuation fails. `force=true` pauses best-effort, tolerating failures and recording them on `EventVaultPaused`. Records `paused_by` and `paused_forced`. The NAV authority may pause but has no matching unpause. |
-| `UnpauseVault`           | Admin or Asset Manager            |                   ❌ |                 ✅ | Clears `PausedBalance` and the pause attribution, unpauses, emits with current TVV.                           |
+| `UnpauseVault`           | Admin or Asset Manager            |                   ❌ |                 ✅ | Clears `PausedBalance` and the pause attribution, unpauses, republishes the share marker NAV, emits with current TVV. |
 | `SetAssetManager`        | Admin only                        |                   ✅ |                 ✅ | Sets or clears the delegated asset manager.                                                                   |
 | `UpdateVaultNAV`         | NAV authority only                |                   ✅ |                 ✅ | **Paused only when repricing a denom the vault holds**, so no user can swap across the share price step; pricing an unheld denom or restating a held asset at its current unit price works while live. Upserts the internal NAV entry; the price is never mirrored to the marker module. Reconciles first when unpaused; leaves `PausedBalance` frozen when paused, so the new price takes effect at unpause. |
 | `RepriceVault`           | NAV authority only                |                   ✅ |                 ✅ | Batched `UpdateVaultNAV` with the same per-entry rules, so a held denom still needs a paused vault. `resume=true` also unpauses, and requires a strict pause this same NAV authority took; leaving it false keeps the vault frozen so an oversized restatement can continue across several messages. At most `MaxRepriceBatchSize` (1000) updates, no duplicate denoms. |
@@ -93,6 +95,7 @@ Creates a new vault account with a configured underlying asset, withdrawal delay
 
 * **Configurable Gate:** the module's `gov_only_vault_creation` param decides who may sign. While it is enabled, `authority` must be the governance module account, so a vault can only come into existence through a passed governance proposal and any other signer is rejected. While it is disabled — the default, intended for development, docker, and testnet chains — `authority` may be any account creating the vault directly.
 * **Designated Admin:** `admin` is the address recorded as the vault administrator. It is chosen by the signer and is unrelated to the signer's own address.
+* **Use a Group Address for the Admin:** no message changes a vault's admin after creation, so an admin key that is lost or compromised cannot be replaced. Set `admin` to an `x/group` policy address with several members and a threshold above one, and make the group's own admin the policy address so membership changes need a passed proposal. Signers can then be rotated through the group without touching the vault, and the decision policy can add a delay (`min_execution_period`) before admin actions execute. One group may administer several vaults. The delay also slows the admin's `PauseVault`, so assign an asset manager that can pause without it.
 * **Single Denom:** Vaults are strictly single-denom on `underlying_asset`; it is the only denom for deposits, redemptions, interest, and fees.
 * **Units:** All swap limit values (`min_swap_in_value`, `min_swap_out_value`, `max_swap_in_value`, `max_swap_out_value`) are denominated in the vault's **underlying_asset**.
 * **Clearing Limits:** 
@@ -100,11 +103,59 @@ Creates a new vault account with a configured underlying asset, withdrawal delay
     * Maximums: An empty string "" clears/disables the maximum limit.
 * **Constraints:** Any provided maximum swap value must be **positive (> 0)**. A value of "0" is invalid and will be rejected.
 
+* **Existing Share Marker:** `CreateVault` adopts an existing share marker only when it is `Proposed`, requires deposit access, and `authority` holds `ACCESS_ADMIN` on it; any other existing marker is rejected. Adoption replaces the marker with the standard vault share marker at the same account number, dropping the creator's grants, settings, net asset values, send deny entries, and account data, then finalizes and activates it and emits `EventShareMarkerAdopted`. Bank denom metadata and attributes on the marker address are kept; the vault admin can replace the metadata with `SetShareDenomMetadata`. Every balance already at the marker address is moved to the vault account, where the underlying serves as reserves, whether or not a marker was adopted. See [Preparing the Share Marker for a Proposal](#preparing-the-share-marker-for-a-proposal).
+* **Pre-existing Accounts:** an unused `BaseAccount` or SDK vesting account at the vault address is adopted; see [Deterministic Vault Addressing](02_state.md#deterministic-vault-addressing).
+
 * **Request:** `MsgCreateVaultRequest { authority, admin, share_denom, underlying_asset, withdrawal_delay_seconds, min_swap_in_value?, min_swap_out_value?, max_swap_in_value?, max_swap_out_value? }`
 * **Response:** `MsgCreateVaultResponse { vault_address }`
 
 > **Deprecated:** `payment_denom` is deprecated but retained on the wire for compatibility with
 > released clients; if set, it must equal `underlying_asset` or the message is rejected.
+
+### Preparing the Share Marker for a Proposal
+
+While `gov_only_vault_creation` is on, a vault is created by a proposal, and its share denom is public for the whole voting period. Any account could create a marker for that denom first and make the proposal fail. Until a marker exists, the share marker address is also a plain account anyone can send coins to, and `CreateVault` moves every balance found there into the vault account, so its cost grows with the number of denoms sent. To prevent both, the proposer stages the share marker, requiring deposit access, before submitting the proposal:
+
+1. Look up the governance module account address:
+   `provenanced q auth module-account gov`
+2. Create the share marker in the `Proposed` status with zero supply, requiring deposit access so no one can send coins to it:
+   `provenanced tx marker new 0<share_denom> --require-deposit-access --from <proposer>`
+   The marker type, other flags, and grants do not matter, since adoption replaces them. The denom must pass the marker module's unrestricted denom rules, and the transaction pays the usual `MsgAddMarker` fee.
+3. Grant the governance module account admin access:
+   `provenanced tx marker grant <gov_address> <share_denom> admin --from <proposer>`
+4. Leave the marker `Proposed`. Do not finalize or activate it, since `CreateVault` rejects a marker in any other status.
+5. Check that the marker will be accepted (see [Checking a Staged Share Marker](#checking-a-staged-share-marker)).
+6. Build the `CreateVault` message with the governance module account as `authority` and submit it as a proposal:
+   `provenanced tx vault create <gov_address> <admin> <share_denom> <underlying_asset> --generate-only`
+
+For example, a proposer holding the key `proposer` stages `jackthecat` for a vault backed by `uylds.fcc`:
+
+```sh
+GOV=$(provenanced q auth module-account gov --output json | jq -r '.account.value.address')
+provenanced tx marker new 0jackthecat --require-deposit-access --from proposer
+provenanced tx marker grant "$GOV" jackthecat admin --from proposer
+provenanced tx vault create "$GOV" <admin> jackthecat uylds.fcc --generate-only
+```
+
+Until the proposal executes, the proposer manages the marker and no other account can create one for the denom. When `gov_only_vault_creation` is off, the same flow works with the admin access granted to whichever account will sign `CreateVault`, and staging the marker early is still recommended to lock down the share denom and its address.
+
+#### Checking a Staged Share Marker
+
+Before submitting the proposal, or before signing `CreateVault` directly, the account that staged the marker confirms it will be adopted by querying the marker and its balances:
+
+```sh
+provenanced q marker get jackthecat --output json \
+  | jq '.marker | {status, require_deposit_access, access_control, address: .base_account.address}'
+provenanced q bank balances <address>
+```
+
+`CreateVault` adopts the marker only when:
+
+* `status` is `MARKER_STATUS_PROPOSED`.
+* `require_deposit_access` is `true`.
+* `access_control` grants `ACCESS_ADMIN` to the governance module account, or to whichever account will sign `CreateVault`.
+
+The balances should be empty. At creation, any coins there are moved out of the principal marker and into the vault account's reserves, so they never back shares.
 
 ---
 
@@ -122,6 +173,10 @@ Admin-only. Sets Bank module metadata for a vault’s share denom, defining how 
 Deposits the vault's underlying asset into a vault in exchange for newly minted shares. The underlying asset is the only accepted deposit denom. A depositor on the underlying marker's deny list is rejected, since the deposit itself moves funds with a marker bypass.
 
 A deposit is also rejected when the vault's net TVV is zero while shares are outstanding — either the AUM fee sweep drained the principal or an uncollectable `OutstandingAumFee` consumed the gross value. Share pricing has no meaningful basis in that state, and minting against it would overstate shares by roughly the vault's whole unit price. `EstimateSwapIn` rejects the same state with `FailedPrecondition`, so the query and the transaction agree. Recovery is `DepositPrincipalFunds`, which restores value without minting shares.
+
+When `max_total_value` is set, a deposit is rejected in full if the reconciled net TVV plus the deposit would exceed it. There are no partial fills. Pending swap-outs still count toward TVV until they pay out. `EstimateSwapIn` does not apply the cap and still prices the deposit.
+
+A deposit is rejected when its minted shares would raise `total_shares` past the x/marker `max_supply` param. The check uses `total_shares` and not local supply, so shares bridged to a remote chain keep the room they need for `BridgeMintShares` to bring them back. `EstimateSwapIn` does not apply this check.
 
 * **Request:** `MsgSwapInRequest { owner, vault_address, assets }`
 * **Response:** `MsgSwapInResponse {}`
@@ -147,6 +202,7 @@ The vault is reconciled before the redemption is priced, so `min_swap_out_value`
 ## UpdateMinInterestRate
 
 Admin-only. Updates the minimum allowable annual interest rate (or disables with empty string).
+Rejected when the new minimum is above the vault's desired interest rate; raise the rate to at least the new minimum with `UpdateInterestRate` first. Both bounds are unset by default, so until the admin sets them the only limit is `MaxAbsInterestRate`.
 
 * **Request:** `MsgUpdateMinInterestRateRequest { admin, vault_address, min_rate }`
 * **Response:** `MsgUpdateMinInterestRateResponse {}`
@@ -156,6 +212,7 @@ Admin-only. Updates the minimum allowable annual interest rate (or disables with
 ## UpdateMaxInterestRate
 
 Admin-only. Updates the maximum allowable annual interest rate (or disables with empty string).
+Rejected when the new maximum is below the vault's desired interest rate; lower the rate with `UpdateInterestRate` first.
 
 * **Request:** `MsgUpdateMaxInterestRateRequest { admin, vault_address, max_rate }`
 * **Response:** `MsgUpdateMaxInterestRateResponse {}`
@@ -167,6 +224,8 @@ Admin-only. Updates the maximum allowable annual interest rate (or disables with
 Admin or Asset Manager. Updates the current and desired interest rate for a vault.
 If interest was previously enabled, triggers a reconciliation before updating.
 Transitions may enqueue or clear payout verification / timeout entries.
+
+On a **paused** vault the handler records only `desired_interest_rate`. The current rate is held at zero, the interest and fee period fields stay cleared, and the vault holds no `PayoutVerificationSet` or timeout queue entry, so nothing accrues on the frozen balance. `EventVaultInterestChange` reports the unchanged current rate alongside the new desired rate, and unpausing activates the desired rate from the unpause block time.
 
 * **Request:** `MsgUpdateInterestRateRequest { authority, vault_address, new_rate }`
 * **Response:** `MsgUpdateInterestRateResponse {}`
@@ -219,6 +278,17 @@ An empty string "" clears the limit. Values must be **positive (> 0)** and are i
 
 * **Request:** `MsgUpdateMaxSwapOutValueRequest { authority, vault_address, max_swap_out_value }`
 * **Response:** `MsgUpdateMaxSwapOutValueResponse {}`
+
+---
+
+## UpdateMaxTotalValue
+
+Admin or Asset Manager. Updates the cap on net total vault value that swap-ins may reach.
+An empty string "" clears the cap. Values must be **positive (> 0)** and are in **underlying_asset** units.
+The cap may be set below the current TVV; swap-ins are then rejected until TVV falls back under it.
+
+* **Request:** `MsgUpdateMaxTotalValueRequest { authority, vault_address, max_total_value }`
+* **Response:** `MsgUpdateMaxTotalValueResponse {}`
 
 ---
 
@@ -316,7 +386,7 @@ Both paths remove the vault from the `PayoutVerificationSet` and from its `Payou
 
 Admin or Asset Manager. Resumes a paused vault, clears paused balance and pause attribution, and recalculates NAV. The NAV authority is deliberately excluded: it can pause, but resuming a vault outright stays a management decision.
 
-It also re-arms what pausing cleared: the vault is added back to the `PayoutVerificationSet` and a fresh fee timeout is enqueued, with both period starts set to the unpause block time so the paused span is never charged interest or AUM fees.
+It also re-arms what pausing cleared: the vault is added back to the `PayoutVerificationSet` and a fresh fee timeout is enqueued, with both period starts set to the unpause block time so the paused span is never charged interest or AUM fees. It then republishes the share denom's marker NAV from the live net total vault value, so anything repriced or moved during the pause reaches the mirror in the same block. That NAV is informational, and a failed publication is logged without failing the unpause.
 
 * **Request:** `MsgUnpauseVaultRequest { authority, vault_address }`
 * **Response:** `MsgUnpauseVaultResponse {}`
@@ -446,7 +516,7 @@ The gate is checked **before** any price is written, so a batch that cannot resu
 
 ### Ordering and events
 
-The reconcile runs first, settling accrued interest against the total vault value that held before the batch; it is a no-op on a paused vault whose accrual is already halted. Prices are then written in order, and the resume, if requested, clears `PausedBalance` and the pause attribution, resumes reporting live total vault value from the materialized total the batch has just updated, and re-arms the payout verification and fee timeout exactly as `UnpauseVault` does. `EventNAVUpdated` is emitted per update, followed by a single `EventVaultUnpaused` when resuming.
+The reconcile runs first, settling accrued interest against the total vault value that held before the batch; it is a no-op on a paused vault whose accrual is already halted. Prices are then written in order, and the resume, if requested, clears `PausedBalance` and the pause attribution, resumes reporting live total vault value from the materialized total the batch has just updated, re-arms the payout verification and fee timeout, and republishes the share denom's marker NAV, exactly as `UnpauseVault` does. `EventNAVUpdated` is emitted per update, followed by a single `EventVaultUnpaused` when resuming.
 
 * At least one update is required, at most `MaxRepriceBatchSize` (1000), and a denom may appear only once.
 * Each update carries the same `denom`, `price`, `volume`, and optional `source` fields that `UpdateVaultNAV` takes, under the same rules.

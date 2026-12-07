@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"cosmossdk.io/math"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -662,6 +663,36 @@ func TestVaultAccount_Validate(t *testing.T) {
 			expectedErr: "fee period timeout cannot be negative",
 		},
 		{
+			name: "period timeout at the most negative int64",
+			vaultAccount: types.VaultAccount{
+				BaseAccount:         baseAcc,
+				Admin:               validAdmin,
+				TotalShares:         sdk.NewInt64Coin(validDenom, 0),
+				UnderlyingAsset:     "uusd",
+				PaymentDenom:        "uusd",
+				CurrentInterestRate: "0.0",
+				DesiredInterestRate: "0.0",
+				PeriodTimeout:       stdmath.MinInt64,
+				OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
+			},
+			expectedErr: "period timeout cannot be negative",
+		},
+		{
+			name: "fee period timeout at the most negative int64",
+			vaultAccount: types.VaultAccount{
+				BaseAccount:         baseAcc,
+				Admin:               validAdmin,
+				TotalShares:         sdk.NewInt64Coin(validDenom, 0),
+				UnderlyingAsset:     "uusd",
+				PaymentDenom:        "uusd",
+				CurrentInterestRate: "0.0",
+				DesiredInterestRate: "0.0",
+				FeePeriodTimeout:    stdmath.MinInt64,
+				OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
+			},
+			expectedErr: "fee period timeout cannot be negative",
+		},
+		{
 			name: "outstanding AUM fee denom mismatch",
 			vaultAccount: types.VaultAccount{
 				BaseAccount:         baseAcc,
@@ -730,7 +761,7 @@ func TestVaultAccount_Validate(t *testing.T) {
 				OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
 				MinSwapInValue:      "abc",
 			},
-			expectedErr: "failed to validate swap-in limits: invalid min value: abc",
+			expectedErr: "failed to validate swap-in limits: invalid min value: must be a valid integer",
 		},
 		{
 			name: "invalid swap-out limits",
@@ -747,6 +778,50 @@ func TestVaultAccount_Validate(t *testing.T) {
 				MaxSwapOutValue:     "500",
 			},
 			expectedErr: "failed to validate swap-out limits: min value 1000 cannot be greater than max value 500",
+		},
+		{
+			name: "zero max total value",
+			vaultAccount: types.VaultAccount{
+				BaseAccount:         baseAcc,
+				Admin:               validAdmin,
+				TotalShares:         sdk.NewInt64Coin(validDenom, 0),
+				UnderlyingAsset:     "uusd",
+				PaymentDenom:        "uusd",
+				CurrentInterestRate: "0.0",
+				DesiredInterestRate: "0.0",
+				OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
+				MaxTotalValue:       "0",
+			},
+			expectedErr: "failed to validate max total value: max value cannot be zero",
+		},
+		{
+			name: "non-decimal max total value",
+			vaultAccount: types.VaultAccount{
+				BaseAccount:         baseAcc,
+				Admin:               validAdmin,
+				TotalShares:         sdk.NewInt64Coin(validDenom, 0),
+				UnderlyingAsset:     "uusd",
+				PaymentDenom:        "uusd",
+				CurrentInterestRate: "0.0",
+				DesiredInterestRate: "0.0",
+				OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
+				MaxTotalValue:       "0x10",
+			},
+			expectedErr: "failed to validate max total value: invalid max value: must be a valid integer",
+		},
+		{
+			name: "valid max total value",
+			vaultAccount: types.VaultAccount{
+				BaseAccount:         baseAcc,
+				Admin:               validAdmin,
+				TotalShares:         sdk.NewInt64Coin(validDenom, 0),
+				UnderlyingAsset:     "uusd",
+				PaymentDenom:        "uusd",
+				CurrentInterestRate: "0.0",
+				DesiredInterestRate: "0.0",
+				OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
+				MaxTotalValue:       "1000000",
+			},
 		},
 		{
 			name: "invalid nav authority address",
@@ -888,6 +963,39 @@ func TestNewVaultAccount(t *testing.T) {
 	}
 }
 
+func TestVaultAccount_RejectsSigningKey(t *testing.T) {
+	vaultAddr := types.GetVaultAddress("vshare")
+	collidingPubKey := secp256k1.GenPrivKey().PubKey()
+
+	baseAccountWithStoredPubKey := authtypes.NewBaseAccountWithAddress(vaultAddr)
+	require.NoError(t, baseAccountWithStoredPubKey.SetPubKey(collidingPubKey), "failed to seed pubkey on base account %s", vaultAddr)
+
+	tests := []struct {
+		name        string
+		baseAccount *authtypes.BaseAccount
+	}{
+		{
+			name:        "new vault account rejects a pubkey and sequence",
+			baseAccount: authtypes.NewBaseAccountWithAddress(vaultAddr),
+		},
+		{
+			name:        "vault account over a base account that already stores a pubkey reports none",
+			baseAccount: baseAccountWithStoredPubKey,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var account sdk.AccountI = types.NewVaultAccount(tc.baseAccount, utils.TestAddress().Bech32, "vshare", "uusd", 0, 0, "", "", "", "")
+
+			require.ErrorContains(t, account.SetPubKey(collidingPubKey), "not supported for vault accounts", "vault account %s must refuse a signing pubkey", vaultAddr)
+			require.Nil(t, account.GetPubKey(), "vault account %s must never report a pubkey the ante handler could verify against", vaultAddr)
+			require.ErrorContains(t, account.SetSequence(1), "not supported for vault accounts", "vault account %s must refuse a sequence change", vaultAddr)
+			require.Zero(t, account.GetSequence(), "vault account %s sequence should stay at zero", vaultAddr)
+		})
+	}
+}
+
 func TestVaultAccount_GetNAVAuthority(t *testing.T) {
 	admin, oracle, _, _ := makeNAVAuthorityFixtures()
 
@@ -919,6 +1027,155 @@ func TestVaultAccount_GetNAVAuthority(t *testing.T) {
 			}
 			got := vault.GetNAVAuthority()
 			require.Equal(t, tc.expectedAuthority, got, "GetNAVAuthority mismatch for case: %s", tc.name)
+		})
+	}
+}
+
+func TestVaultAccount_ValidateAccrualRemainders(t *testing.T) {
+	validAdmin := utils.TestAddress().Bech32
+	baseAcc := authtypes.NewBaseAccountWithAddress(sdk.MustAccAddressFromBech32(validAdmin))
+
+	validVaultWithRemainders := func(interestRemainder, feeRemainder string) types.VaultAccount {
+		return types.VaultAccount{
+			BaseAccount:         baseAcc,
+			Admin:               validAdmin,
+			TotalShares:         sdk.NewInt64Coin("validdenom", 0),
+			UnderlyingAsset:     "uusd",
+			PaymentDenom:        "uusd",
+			CurrentInterestRate: "0.05",
+			DesiredInterestRate: "0.05",
+			OutstandingAumFee:   sdk.NewInt64Coin("uusd", 0),
+			InterestRemainder:   interestRemainder,
+			FeeRemainder:        feeRemainder,
+		}
+	}
+
+	tests := []struct {
+		name              string
+		interestRemainder string
+		feeRemainder      string
+		expectedErr       string
+	}{
+		{
+			name:              "empty remainders are the legacy zero and valid",
+			interestRemainder: "",
+			feeRemainder:      "",
+		},
+		{
+			name:              "explicit zero remainders are valid",
+			interestRemainder: "0.0",
+			feeRemainder:      "0.0",
+		},
+		{
+			name:              "sub-unit positive remainders are valid",
+			interestRemainder: "0.999999999999999999",
+			feeRemainder:      "0.999999999999999999",
+		},
+		{
+			name:              "negative interest remainder below one unit is valid, interest rates can be negative",
+			interestRemainder: "-0.4",
+			feeRemainder:      "0.0",
+		},
+		{
+			name:              "unparseable interest remainder is rejected",
+			interestRemainder: "not-a-decimal",
+			feeRemainder:      "0.0",
+			expectedErr:       "invalid interest remainder",
+		},
+		{
+			name:              "interest remainder of a whole unit is rejected",
+			interestRemainder: "1.0",
+			feeRemainder:      "0.0",
+			expectedErr:       "interest remainder magnitude must be less than one whole unit",
+		},
+		{
+			name:              "interest remainder of a negative whole unit is rejected",
+			interestRemainder: "-1.0",
+			feeRemainder:      "0.0",
+			expectedErr:       "interest remainder magnitude must be less than one whole unit",
+		},
+		{
+			name:              "unparseable fee remainder is rejected",
+			interestRemainder: "0.0",
+			feeRemainder:      "not-a-decimal",
+			expectedErr:       "invalid fee remainder",
+		},
+		{
+			name:              "negative fee remainder is rejected, fees only accrue upward",
+			interestRemainder: "0.0",
+			feeRemainder:      "-0.1",
+			expectedErr:       "fee remainder cannot be negative",
+		},
+		{
+			name:              "fee remainder of a whole unit is rejected",
+			interestRemainder: "0.0",
+			feeRemainder:      "1.0",
+			expectedErr:       "fee remainder must be less than one whole unit",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			vault := validVaultWithRemainders(tc.interestRemainder, tc.feeRemainder)
+			err := vault.Validate()
+			if tc.expectedErr == "" {
+				require.NoError(t, err, "vault with interest remainder %q and fee remainder %q should validate", tc.interestRemainder, tc.feeRemainder)
+			} else {
+				require.Error(t, err, "vault with interest remainder %q and fee remainder %q should fail validation", tc.interestRemainder, tc.feeRemainder)
+				require.Contains(t, err.Error(), tc.expectedErr, "validation error mismatch for case: %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestVaultAccount_AccrualRemainderDecs(t *testing.T) {
+	tests := []struct {
+		name        string
+		stored      string
+		expectedDec string
+		expectedErr string
+	}{
+		{
+			name:        "empty legacy value parses as zero",
+			stored:      "",
+			expectedDec: "0.0",
+		},
+		{
+			name:        "explicit decimal parses to its value",
+			stored:      "0.25",
+			expectedDec: "0.25",
+		},
+		{
+			name:        "negative decimal parses to its value",
+			stored:      "-0.75",
+			expectedDec: "-0.75",
+		},
+		{
+			name:        "unparseable value errors",
+			stored:      "not-a-decimal",
+			expectedErr: "failed to parse",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			vault := types.VaultAccount{InterestRemainder: tc.stored, FeeRemainder: tc.stored}
+
+			interestDec, err := vault.InterestRemainderDec()
+			feeDec, feeErr := vault.FeeRemainderDec()
+			if tc.expectedErr != "" {
+				require.Error(t, err, "InterestRemainderDec should error for stored value %q", tc.stored)
+				require.Contains(t, err.Error(), tc.expectedErr, "InterestRemainderDec error mismatch for stored value %q", tc.stored)
+				require.Error(t, feeErr, "FeeRemainderDec should error for stored value %q", tc.stored)
+				require.Contains(t, feeErr.Error(), tc.expectedErr, "FeeRemainderDec error mismatch for stored value %q", tc.stored)
+				return
+			}
+
+			expected := math.LegacyMustNewDecFromStr(tc.expectedDec)
+			require.NoError(t, err, "InterestRemainderDec should parse stored value %q", tc.stored)
+			require.True(t, expected.Equal(interestDec), "InterestRemainderDec mismatch for stored value %q: expected %s, got %s", tc.stored, expected, interestDec)
+			require.NoError(t, feeErr, "FeeRemainderDec should parse stored value %q", tc.stored)
+			require.True(t, expected.Equal(feeDec), "FeeRemainderDec mismatch for stored value %q: expected %s, got %s", tc.stored, expected, feeDec)
 		})
 	}
 }
@@ -1558,13 +1815,25 @@ func TestValidateSwapLimits(t *testing.T) {
 			name:        "invalid - min not an integer",
 			min:         "abc",
 			max:         "",
-			expectedErr: "invalid min value: abc",
+			expectedErr: "invalid min value: must be a valid integer",
 		},
 		{
 			name:        "invalid - max not an integer",
 			min:         "",
 			max:         "1.5",
-			expectedErr: "invalid max value: 1.5",
+			expectedErr: "invalid max value: must be a valid integer",
+		},
+		{
+			name:        "invalid - min is a hexadecimal literal",
+			min:         "0x10",
+			max:         "",
+			expectedErr: "invalid min value: must be a valid integer",
+		},
+		{
+			name:        "invalid - max is an underscore-separated literal",
+			min:         "",
+			max:         "1_000",
+			expectedErr: "invalid max value: must be a valid integer",
 		},
 		{
 			name:        "invalid - min is negative",
@@ -1674,6 +1943,85 @@ func TestValidateWithdrawalDelay(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestVaultAccount_ExceedsMaxTotalValue(t *testing.T) {
+	tests := []struct {
+		name            string
+		maxTotalValue   string
+		tvv             math.Int
+		deposit         math.Int
+		expectedExceeds bool
+		expectedErr     string
+	}{
+		{
+			name:            "no cap set never exceeds",
+			maxTotalValue:   "",
+			tvv:             math.NewInt(1_000_000_000),
+			deposit:         math.NewInt(1_000_000_000),
+			expectedExceeds: false,
+		},
+		{
+			name:            "deposit under the cap does not exceed",
+			maxTotalValue:   "1000",
+			tvv:             math.NewInt(800),
+			deposit:         math.NewInt(100),
+			expectedExceeds: false,
+		},
+		{
+			name:            "deposit landing exactly on the cap does not exceed",
+			maxTotalValue:   "1000",
+			tvv:             math.NewInt(900),
+			deposit:         math.NewInt(100),
+			expectedExceeds: false,
+		},
+		{
+			name:            "deposit one unit past the cap exceeds",
+			maxTotalValue:   "1000",
+			tvv:             math.NewInt(901),
+			deposit:         math.NewInt(100),
+			expectedExceeds: true,
+		},
+		{
+			name:            "vault already past the cap exceeds on any deposit",
+			maxTotalValue:   "1000",
+			tvv:             math.NewInt(1_500),
+			deposit:         math.NewInt(1),
+			expectedExceeds: true,
+		},
+		{
+			name:            "sum past the 256-bit integer limit exceeds instead of panicking",
+			maxTotalValue:   "1000",
+			tvv:             maxSDKInt(),
+			deposit:         math.NewInt(1),
+			expectedExceeds: true,
+		},
+		{
+			name:          "unparseable cap is reported as an error",
+			maxTotalValue: "abc",
+			tvv:           math.NewInt(0),
+			deposit:       math.NewInt(1),
+			expectedErr:   "failed to parse max total value",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			vault := types.VaultAccount{MaxTotalValue: tc.maxTotalValue}
+			exceeds, err := vault.ExceedsMaxTotalValue(tc.tvv, tc.deposit)
+			if tc.expectedErr != "" {
+				require.ErrorContains(t, err, tc.expectedErr, "cap %q should fail to parse", tc.maxTotalValue)
+				return
+			}
+			require.NoError(t, err, "cap %q should parse", tc.maxTotalValue)
+			assert.Equal(t, tc.expectedExceeds, exceeds, "tvv %s plus deposit %s against cap %q", tc.tvv, tc.deposit, tc.maxTotalValue)
+		})
+	}
+}
+
+// maxSDKInt returns 2^256-1, the largest value sdkmath.Int can hold.
+func maxSDKInt() math.Int {
+	return math.NewIntFromBigInt(new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1)))
 }
 
 func TestVaultAccount_SwapOutPayoutTime(t *testing.T) {

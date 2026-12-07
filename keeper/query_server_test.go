@@ -102,6 +102,34 @@ func (s *TestSuite) TestQueryServer_Vault() {
 			},
 		},
 		{
+			Name: "paused vault reports its frozen balance despite an outstanding fee and a live rate",
+			Setup: func() {
+				setupVaults()
+				vault, err := s.k.GetVault(s.ctx, addr1)
+				s.Require().NoError(err, "should get vault %s to stage it as paused", addr1)
+				vault.Paused = true
+				vault.PausedBalance = sdk.NewInt64Coin(underlying, 300)
+				vault.OutstandingAumFee = sdk.NewInt64Coin(underlying, 25)
+				vault.CurrentInterestRate = "0.25"
+				vault.DesiredInterestRate = "0.25"
+				vault.PeriodStart = s.ctx.BlockTime().Add(-30 * 24 * time.Hour).Unix()
+				s.Require().NoError(s.k.SetVaultAccount(s.ctx, vault), "should persist paused vault %s", addr1)
+			},
+			Req: &types.QueryVaultRequest{Id: addr1.String()},
+			ExpectedResp: &types.QueryVaultResponse{
+				Vault: *types.NewVaultAccount(authtypes.NewBaseAccountWithAddress(addr1), admin, shareDenom1, underlying, 0, 15, "", "", "", ""),
+				Principal: types.AccountBalance{
+					Address: markerAddr1.String(),
+					Coins:   sdk.NewCoins(sdk.NewInt64Coin(underlying, 100), sdk.NewInt64Coin(heldAsset, 250)),
+				},
+				Reserves: types.AccountBalance{
+					Address: addr1.String(),
+					Coins:   sdk.NewCoins(sdk.NewInt64Coin(underlying, 40)),
+				},
+				TotalVaultValue: sdk.NewInt64Coin(underlying, 300),
+			},
+		},
+		{
 			Name:               "nil request",
 			Req:                nil,
 			ExpectedErrSubstrs: []string{"id must be provided"},
@@ -639,6 +667,53 @@ func (s *TestSuite) TestQueryServer_EstimateSwapOut() {
 			},
 			ExpectedErrSubstrs:   []string{"invalid shares amount: must be a valid integer", "InvalidArgument"},
 			UnexpectedErrSubstrs: []string{reflectableSharesInput},
+		},
+		{
+			Name:  "hexadecimal shares literal is rejected instead of being estimated as 16 shares",
+			Setup: setupVault,
+			Req: &types.QueryEstimateSwapOutRequest{
+				VaultAddress: vaultAddr.String(),
+				Shares:       "0x10",
+			},
+			ExpectedErrSubstrs: []string{"invalid shares amount: must be a valid integer", "InvalidArgument"},
+		},
+		{
+			Name:  "octal shares literal is rejected instead of being estimated as 8 shares",
+			Setup: setupVault,
+			Req: &types.QueryEstimateSwapOutRequest{
+				VaultAddress: vaultAddr.String(),
+				Shares:       "0o10",
+			},
+			ExpectedErrSubstrs: []string{"invalid shares amount: must be a valid integer", "InvalidArgument"},
+		},
+		{
+			Name:  "binary shares literal is rejected instead of being estimated as 2 shares",
+			Setup: setupVault,
+			Req: &types.QueryEstimateSwapOutRequest{
+				VaultAddress: vaultAddr.String(),
+				Shares:       "0b10",
+			},
+			ExpectedErrSubstrs: []string{"invalid shares amount: must be a valid integer", "InvalidArgument"},
+		},
+		{
+			Name:  "underscore-separated shares literal is rejected instead of being estimated as 1000 shares",
+			Setup: setupVault,
+			Req: &types.QueryEstimateSwapOutRequest{
+				VaultAddress: vaultAddr.String(),
+				Shares:       "1_000",
+			},
+			ExpectedErrSubstrs: []string{"invalid shares amount: must be a valid integer", "InvalidArgument"},
+		},
+		{
+			Name:  "leading-zero shares literal is read as decimal, not octal",
+			Setup: setupFundedVault,
+			Req: &types.QueryEstimateSwapOutRequest{
+				VaultAddress: vaultAddr.String(),
+				Shares:       "0" + sharesToSwap.Amount.String(),
+			},
+			ExpectedResp: &types.QueryEstimateSwapOutResponse{
+				Assets: sdk.NewInt64Coin(underlyingDenom, 100),
+			},
 		},
 		{
 			Name:  "fails with negative shares",

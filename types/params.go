@@ -10,6 +10,7 @@ import (
 func DefaultParams() Params {
 	return Params{
 		DefaultAumFeeBips:    DefaultAumFeeBips,
+		MaxAumFeeBips:        DefaultMaxAumFeeBips,
 		TechFeeAddress:       DefaultTechFeeAddress.String(),
 		GovOnlyVaultCreation: DefaultGovOnlyVaultCreation,
 	}
@@ -39,8 +40,12 @@ func (p Params) Validate() error {
 		return fmt.Errorf("invalid TechFeeAddress: %w", err)
 	}
 
-	if p.DefaultAumFeeBips > 10_000 {
-		return fmt.Errorf("invalid DefaultAumFeeBips: %d (max 10000)", p.DefaultAumFeeBips)
+	if p.MaxAumFeeBips > AbsoluteMaxAumFeeBips {
+		return fmt.Errorf("invalid MaxAumFeeBips: %d (max %d)", p.MaxAumFeeBips, AbsoluteMaxAumFeeBips)
+	}
+
+	if p.DefaultAumFeeBips > p.MaxAumFeeBips {
+		return fmt.Errorf("invalid DefaultAumFeeBips: %d exceeds MaxAumFeeBips %d", p.DefaultAumFeeBips, p.MaxAumFeeBips)
 	}
 
 	return nil

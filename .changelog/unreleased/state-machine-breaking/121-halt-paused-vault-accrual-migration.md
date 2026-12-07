@@ -1,0 +1,1 @@
+* The v3->v4 migration now halts accrual on every paused vault, zeroing its current interest rate and accrual periods and removing its reconciliation queue entries while keeping the desired rate, and `UpdateInterestRate` on a paused vault does the same [PR 275](https://github.com/provlabs/vault/pull/275).

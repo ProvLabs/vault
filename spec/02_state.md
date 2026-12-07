@@ -26,7 +26,7 @@ Vaults are strictly **single-denom**: the **underlying asset** is the only accep
   - [NAV Entry Counts (prefix 13)](#nav-entry-counts-prefix-13)
 - [Deterministic Vault Addressing](#deterministic-vault-addressing)
 - [Genesis Notes](#genesis-notes)
-  - [State Migration (v1 → v2)](#state-migration-v1--v2)
+  - [State Migration (v3 → v4)](#state-migration-v3--v4)
 
 ---
 
@@ -39,10 +39,12 @@ Each vault is an `x/auth` account implementing `VaultAccountI`. The canonical re
 - Swap toggles, `WithdrawalDelaySeconds` (capped at `MaxWithdrawalDelay`, two years, by account validation so genesis import and migration cannot exceed the bound the message handlers enforce), pause flags/reason and `PausedBalance` snapshot  
 - **Pause attribution:** `paused_by` (the address that took the current pause, empty for an automatic one) and `paused_forced` (true when the pause waived the strict reconcile and valuation gate). Both are cleared on unpause, and validation rejects an unpaused vault that still carries either. `MsgRepriceVault` reads them to decide whether the NAV authority may resume the vault itself.  
 - **Swap Limits:** `min_swap_in_value`, `min_swap_out_value`, `max_swap_in_value`, and `max_swap_out_value` (measured in underlying asset)
+- **Total Value Cap:** `max_total_value` (measured in underlying asset). A swap-in is rejected in full when net TVV plus the deposit would exceed it; empty means no cap. Interest, NAV repricing, principal deposits, and bridge mints are not gated and may push TVV past it.
 - **Total supply-of-record:** `total_shares` (authoritative across chains; includes locally and externally held shares)  
 - **Bridging controls:** `bridge_address` (the sole authorized external address) and `bridge_enabled` (feature gate)
 - **Asset Management:** optional `asset_manager` address with delegated authority; it is also the sole authority for P2P settlement (`AcceptAsset`/`RejectAsset`).
 - **AUM Fee State:** `fee_period_start`, `fee_period_timeout`, and `outstanding_aum_fee` (denominated in the underlying asset).
+- **Accrual dust remainders:** `interest_remainder` and `fee_remainder`, decimal strings carrying the sub-unit fraction each settlement or collection could not pay as whole coin units. Every accrual folds the stored fraction in before truncating and persists the new one, so no sub-unit accrual is discarded at settlement or collection. The interest remainder can be negative (negative rates); both magnitudes stay below one whole unit, and validation enforces those bounds. An empty string is the legacy zero.
 - **NAV Authority:** optional `nav_authority` address authorized to mutate the vault's internal NAV table via `MsgUpdateVaultNAV` and `MsgRemoveVaultNAV`; the admin acts as NAV authority when unset.
 
 `VaultAccount` enforces invariants (e.g., valid denoms, `payment_denom` empty or equal to the underlying asset, rate bounds, etc.) and provides helpers like `IsAcceptedDenom` and `ValidateAcceptedDenom`, which accept only the underlying asset.
@@ -148,13 +150,13 @@ An entry may exist for a denom the vault does not hold: TVV values held balances
 
 `updated_block_height` and `updated_time` are stamped by the module on each `UpdateVaultNAV` and on every entry a `RepriceVault` batch writes. They are **informational only**. No valuation path compares them against block time, so an entry prices shares until the NAV authority restates it. Both fields survive a genesis export/import unchanged, so entry ages remain meaningful across a chain restart. See [NAV Freshness](01_concepts.md#nav-freshness) for the responsibility model.
 
-A vault may price at most `MaxVaultNAVEntries` (2000) denoms. The cap is enforced when an entry is created; repricing or removing an already-priced denom is always allowed, so a vault recorded above the cap by genesis or the migration can still be pruned back under it.
+A vault may price at most `MaxVaultNAVEntries` (2000) denoms. The cap is enforced when an entry is created; repricing or removing an already-priced denom is always allowed, so a vault recorded above the cap by genesis can still be pruned back under it.
 
 The cap is **not** a gas bound. No metered path walks the NAV table: writing a price is a fixed number of store operations against the entry and its [count](#nav-entry-counts-prefix-13), reading TVV is a single read of the [materialized total](#materialized-total-vault-value-prefix-12), and unpausing reads that total rather than revaluing the table. What the cap bounds is the work nothing charges for:
 
 | Where the table is walked whole | What the cap limits |
 | --- | --- |
-| Genesis import and the v2→v3 migration | Deriving every vault's total value and NAV entry count walks each table once while the chain is starting or upgrading, under no gas meter |
+| Genesis import | Deriving every vault's total value and NAV entry count walks each table once while the chain is starting, under no gas meter |
 | The `total-value` invariant | Re-deriving a vault's total walks its table, and `x/crisis` runs invariants inside `EndBlock` on an invariant-enabled chain |
 | Genesis export | One exported entry per priced denom per vault |
 
@@ -172,7 +174,7 @@ The number of denoms each vault prices, so `MaxVaultNAVEntries` can be checked w
 - **Key:** `sdk.AccAddress` (vault)
 - **Value:** `uint64`
 
-A missing entry reads as zero. Genesis import and the v2→v3 migration derive every count from the NAV table, recording a pre-existing table above the cap as-is and logging it, so neither an import nor an upgrade fails over state that predates the cap.
+A missing entry reads as zero. Genesis import derives every count from the NAV table, recording a pre-existing table above the cap as-is and logging it, so an import does not fail over state that predates the cap.
 
 ### Materialized Total Vault Value (prefix 12)
 
@@ -185,12 +187,12 @@ Every path that moves a priced balance or changes a price folds its change into 
 | Where | Why the walk is needed | Why it is affordable |
 | --- | --- | --- |
 | Vault creation | The principal address follows from the share denom, so `x/marker` can adopt an account already holding a balance no later path would report | A vault being created prices no denoms yet, so the walk reads the underlying balance and stops |
-| Genesis import and the v2→v3 migration | Imported state arrives with no incremental history to fold | Neither runs under a transaction gas meter |
+| Genesis import | Imported state arrives with no incremental history to fold | It does not run under a transaction gas meter |
 | The `total-value` invariant | Comparing against the derived value is the whole point | Runs on demand, outside block processing |
 
 Everywhere else — every transaction and every block hook — the materialized entry is authoritative and is kept current by the reporting paths above. Two conditions that a walk would previously have repaired are now refused instead, because repairing means walking:
 
-- **A missing entry** (`ErrNoMaterializedTotalValue`). Creation, genesis import, and the migration all seed one, and no path removes one, so a vault without an entry is corrupt rather than merely unseeded.
+- **A missing entry** (`ErrNoMaterializedTotalValue`). Creation and genesis import both seed one, and no path removes one, so a vault without an entry is corrupt rather than merely unseeded.
 - **A delta that would drive the total negative** (`ErrNegativeTotalValue`). Some path misreported, and repricing off a number known to be wrong is worse than refusing.
 
 In a transaction either condition fails the message. In a block hook the enclosing per-vault handler logs and reschedules, so one bad vault never stops the block. The invariant still reports both without repairing either.
@@ -209,13 +211,14 @@ Registered with `x/crisis` under the `vault` module route. A broken invariant pa
 
 Each assertion is one an outside account cannot forge. Anything an unprivileged sender could trigger would turn the invariant into a halt-on-demand, so those conditions are deliberately tolerated.
 
-Each route resolves the vault lookup the same way every other consumer does, so the set of vaults checked cannot drift from the set the migration and genesis import seed. A lookup entry whose address holds no account, or holds something other than a vault account, is inert — nothing else reads it and the vault it names owns no balances, shares, or NAV entries — so it is logged, counted into the invariant's message, and passed over rather than halting the chain over state no operator can act on.
+Each route resolves the vault lookup the same way every other consumer does, so the set of vaults checked cannot drift from the set genesis import seeds. A lookup entry whose address holds no account, or holds something other than a vault account, is inert — nothing else reads it and the vault it names owns no balances, shares, or NAV entries — so it is logged, counted into the invariant's message, and passed over rather than halting the chain over state no operator can act on.
 
 | Route | Assertion |
 | --- | --- |
 | `total-value` | Each vault's materialized total value equals the value derived by walking its NAV table and principal balances. Drift means some mutation path failed to report its change, so share pricing is running off a stale number. A vault whose walk cannot produce a number at all is logged and passed over, since there is no reference to compare against. |
 | `share-supply` | No vault's local share supply exceeds its `total_shares`. `total_shares` is the cross-chain supply-of-record that bridge mints are gated on, so local supply overtaking it means the bridge can mint shares nothing backs. |
 | `escrowed-shares` | A vault holds at least the shares its pending swap-outs account for. A shortfall means a payout can no longer be honored from escrow. A surplus is tolerated: share transfers to the vault account are unrestricted, so anyone can create one with a bank send. |
+| `paused-accrual` | No paused vault carries a live `current_interest_rate` or an open interest or fee accrual period. Either means some path armed accrual on a frozen vault. Open periods left by a forced or automatic pause are reported without breaking the invariant, because those pauses tolerate a failed queue removal; a live rate is a violation on any paused vault. |
 
 ---
 
@@ -224,28 +227,26 @@ Each route resolves the vault lookup the same way every other consumer does, so 
 Given a **share denom**, the corresponding vault account address is derived deterministically:  
 `addr = AddressHash("vault/<shareDenom>")`. This enables “find the vault by share denom” without maintaining a separate index.
 
+Because both the vault address and the share marker address are public before the vault exists, `CreateVault` tolerates what an outside account can put there without a signature:
+
+- **Vault address:** an existing `BaseAccount` or SDK vesting account with sequence 0 and no public key (what a bank send or a vesting account message creates) is adopted as the vault's base account, keeping its account number. A vesting account must also hold no delegations, and adopting it unlocks its vesting coins. Any other account type, including module accounts, is rejected. Balances already held there stay in place: underlying is treated as interest reserves, other denoms are ignored by accounting.
+- **Share marker address:** a non-marker account with sequence 0 is adopted by `x/marker`. `CreateVault` moves every balance held there into the vault account: underlying becomes interest reserves and other denoms are ignored by accounting, so none of it counts toward total value. An existing marker is adopted only when it is `Proposed`, requires deposit access, and the `CreateVault` signer holds `ACCESS_ADMIN` on it; see [CreateVault](03_messages.md#createvault).
+
 ---
 
 ## Genesis Notes
 
-The module defines a minimal `GenesisState` with validation and relies on import/export logic to include **vault accounts** (from `x/auth`) and active **queue entries** (timeouts and pending swap-outs). It also carries the module **Params** (`tech_fee_address`, `default_aum_fee_bips`, `gov_only_vault_creation`); an omitted `tech_fee_address` falls back to the chain-specific default, and the other two take their genesis values as given, so a chain that wants governance-gated vault creation must set `gov_only_vault_creation` in genesis or with an `UpdateParams` proposal.  
+The module defines a minimal `GenesisState` with validation and relies on import/export logic to include **vault accounts** (from `x/auth`) and active **queue entries** (timeouts and pending swap-outs). It also carries the module **Params** (`tech_fee_address`, `default_aum_fee_bips`, `gov_only_vault_creation`, `max_aum_fee_bips`); an omitted `tech_fee_address` falls back to the chain-specific default, and the others take their genesis values as given, so a chain that wants governance-gated vault creation must set `gov_only_vault_creation` in genesis or with an `UpdateParams` proposal.  
 Genesis must preserve `total_shares`, `bridge_address`, and `bridge_enabled`. `InitGenesis` enforces the `total_shares >= local marker supply` invariant per vault — the check lives there, not in `GenesisState.Validate`, because only the keeper can read x/bank's supply — and panics on an import that violates it. Migrations carry the same obligation: they must never lower `total_shares` below the local supply of the share denom.  
-Genesis validation also enforces the single-denom model: every NAV entry's `price` denom must equal the owning vault's underlying asset, and `VaultAccount` validation requires `payment_denom` to be empty or equal to the underlying asset.
+Genesis validation also enforces the single-denom model: every NAV entry's `price` denom must equal the owning vault's underlying asset, every pending swap-out's `redeem_denom` must equal its vault's underlying asset, and `VaultAccount` validation requires `payment_denom` to be empty or equal to the underlying asset.  
+The pending swap-out queue is validated as a whole, not only entry by entry: ids must be unique, because the queue keeps a unique `ByID` index that would otherwise refuse the second entry mid-import, and `latest_sequence_number` must exceed every entry id, because it is the next id `Enqueue` hands out and a lower value would make the next runtime swap-out collide. `PendingSwapOutQueue.Import` repeats both checks so a genesis that skipped `validate-genesis` still fails before any entry is written.
 
 `GenesisState` carries `payout_verification_set` so [Payout Verification Set](#payout-verification-set-prefix-1) membership round-trips, and `InitGenesis` additionally *re-derives* it: any imported vault that is unpaused, has `period_start != 0` and `period_timeout = 0`, and holds no payout timeout entry is restored to the set. Deriving it repairs genesis files exported before the field existed, where a vault in the set landed in neither structure on import — no blocker visited it again, so its interest kept accruing while the affordability check that zeroes an unaffordable rate never ran. The derivation is idempotent, so a genesis that carries the field produces the same membership.
 
 Validation deliberately does not require that *every* vault with an open accrual period appear in one of the two structures. `handleDepletedVaults` zeroes a vault's interest rate without clearing its period, so a depleted vault legitimately exports with `period_start != 0` and no entry in either; `InitGenesis` re-arms it rather than rejecting the import.
 
-### State Migration (v1 → v2)
+### State Migration (v3 → v4)
 
-The module's consensus version 1→2 migration flattens any pre-existing mixed-denom vaults into the single-denom model. For each vault it sets `payment_denom = underlying_asset`, re-denominates `outstanding_aum_fee` into the underlying asset, and defaults `nav_authority` to the admin when unset; it also rewrites any pending swap-out's redeem denom to the owning vault's underlying asset. No funds move and no accounts are deleted.
-
-### State Migration (v2 → v3)
-
-The module's consensus version 2→3 migration materializes every vault's total value (prefix 12), which became module state alongside the materialized-TVV read path. It derives each total from current balances and the NAV table and stores it. It also derives every vault's NAV entry count (prefix 13), the value `MaxVaultNAVEntries` is enforced against. No funds move and no vault configuration changes.
-
-Seeding is required rather than optional, and is the only chance a pre-v3 vault gets: no consensus path derives a missing entry, so an unseeded vault cannot be read, cannot be moved against, and reports as broken to the `total-value` invariant — and because `x/crisis` panics on a broken invariant, an invariant-enabled chain would halt. The migration is idempotent, since it recomputes from the same source on every run.
-
-It seeds from the vault lookup, resolving it through the same path the invariant uses, so the two cannot disagree about which vaults must have an entry. A vault it cannot value is logged and skipped: such a vault fails the invariant's own derivation too, so seeding could not have satisfied it, and aborting the upgrade over one bad vault would be worse than leaving the rest of the chain seeded. A lookup entry that resolves to no vault account is skipped by both for the same reason (see [Invariants](#invariants)).
+The module's consensus version 3→4 migration normalizes the accrual dust remainders on every vault: `interest_remainder` and `fee_remainder` fields decoded as the legacy empty string become an explicit zero. Runtime code treats empty as zero regardless, so this is normalization rather than a behavior change; a vault the normalization cannot persist is logged and skipped rather than failing the upgrade. It halts accrual on every paused vault: `current_interest_rate` is set to zero, the interest and fee period fields are cleared, and the vault's payout verification, payout timeout, and fee timeout entries are removed, so the `paused-accrual` invariant holds from the first block after the upgrade. `desired_interest_rate` is kept, so unpausing resumes at it; a paused vault that fails validation is still written. It also seeds the `max_aum_fee_bips` param at 100 bps, or at `default_aum_fee_bips` if that is higher, and leaves every vault's `aum_fee_bips` as it was. No funds move.
 
 ---

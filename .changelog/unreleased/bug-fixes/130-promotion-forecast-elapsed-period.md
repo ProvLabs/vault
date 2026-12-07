@@ -1,0 +1,1 @@
+* Forecast interest affordability at promotion over the period already accrued plus the 24 hour window, so a vault promoted out of the `PayoutVerificationSet` well after its period started is checked for the whole interval its next payout timeout settles [PR 275](https://github.com/provlabs/vault/pull/275).

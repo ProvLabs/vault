@@ -53,7 +53,7 @@ func (k Keeper) SafeAddPayoutVerification(ctx sdk.Context, vault *types.VaultAcc
 // in the PayoutTimeoutQueue.
 //
 // This ensures a vault is not present in both the timeout and verification queues
-// at the same time. Typically called after a vault has been marked as payable so it
+// at the same time. Typically called after a vault's interest has been settled so it
 // will be revisited after the auto-reconcile window.
 func (k Keeper) SafeEnqueuePayoutTimeout(ctx sdk.Context, vault *types.VaultAccount) error {
 	cacheCtx, write := ctx.CacheContext()
@@ -139,16 +139,21 @@ func (k Keeper) haltVaultAccrual(ctx sdk.Context, vault *types.VaultAccount) err
 
 	write()
 
+	clearAccrualPeriods(vault)
+	return nil
+}
+
+// clearAccrualPeriods zeroes a vault's interest and fee period fields in memory.
+func clearAccrualPeriods(vault *types.VaultAccount) {
 	vault.PeriodStart = 0
 	vault.PeriodTimeout = 0
 	vault.FeePeriodStart = 0
 	vault.FeePeriodTimeout = 0
-	return nil
 }
 
 // ReschedulePayoutTimeout updates a vault's payout timeout to the next window (now + AutoReconcileTimeout)
-// without resetting the PeriodStart. This is used for transient reconciliation failures to
-// preserve accrued interest while preventing block-to-block retry loops.
+// without resetting the PeriodStart. This is used for transient reconciliation failures and for
+// promotions out of the PayoutVerificationSet, where resetting it would drop accrued interest.
 //
 // The dequeue shares the atomic write, so a failure leaves the vault queued under its old timeout.
 func (k Keeper) ReschedulePayoutTimeout(ctx sdk.Context, vault *types.VaultAccount, oldTimeout int64) error {

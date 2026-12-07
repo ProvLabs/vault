@@ -62,7 +62,7 @@ func (s *TestSuite) TestCreateVault_ShareMarkerDepositProtection() {
 	}
 	for _, tc := range cases {
 		s.Run(tc.name, func() {
-			s.True(marker.AddressHasAccess(vault.GetAddress(), tc.access), "vault address must hold %s on share marker %s", tc.access, share)
+			s.True(s.simApp.MarkerKeeper.HasAccess(s.ctx, marker.GetAddress(), vault.GetAddress(), tc.access), "vault address must hold %s on share marker %s", tc.access, share)
 		})
 	}
 }
@@ -170,7 +170,7 @@ func (s *TestSuite) TestCreateVault_DefaultsPaymentDenomToUnderlying() {
 }
 
 func (s *TestSuite) TestSwapIn_SingleDenomEnforcement() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	unacceptedDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
@@ -202,7 +202,7 @@ func (s *TestSuite) TestSwapIn_SingleDenomEnforcement() {
 }
 
 func (s *TestSuite) TestSwapIn_Failures() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 	depositorAddr := s.CreateAndFundAccount(sdk.NewInt64Coin(underlyingDenom, 100))
@@ -247,7 +247,7 @@ func (s *TestSuite) TestSwapIn_ZeroShareDeposit() {
 
 	for i, tc := range tests {
 		s.Run(tc.name, func() {
-			underlyingDenom := fmt.Sprintf("ylds%d", i)
+			underlyingDenom := fmt.Sprintf("uylds.fcc%d", i)
 			shareDenom := fmt.Sprintf("vshare%d", i)
 			depositorFunding := math.NewInt(100)
 
@@ -290,6 +290,173 @@ func (s *TestSuite) TestSwapIn_ZeroShareDeposit() {
 			updatedVault, getErr := s.k.GetVault(s.ctx, vault.GetAddress())
 			s.Require().NoError(getErr, "should get vault %s after successful swap in", vault.GetAddress())
 			s.Assert().Equal(tc.totalShares.Add(tc.expectedShares).String(), updatedVault.TotalShares.Amount.String(), "vault total shares should grow by the minted amount for vault %s", vault.GetAddress())
+		})
+	}
+}
+
+func (s *TestSuite) TestSwapIn_MaxTotalValue() {
+	const principal = 1_000
+	const deposit = 100
+	const oneYearSeconds = 365 * 24 * 60 * 60
+
+	tests := []struct {
+		name                string
+		maxTotalValue       string
+		interestRate        string
+		accruedSeconds      int64
+		principalHeldAsNAV  bool
+		expectedErrContains string
+	}{
+		{
+			name:          "no cap set, should accept the deposit",
+			maxTotalValue: "",
+			interestRate:  types.ZeroInterestRate,
+		},
+		{
+			name:          "deposit lands under the cap, should accept the deposit",
+			maxTotalValue: "1200",
+			interestRate:  types.ZeroInterestRate,
+		},
+		{
+			name:          "deposit lands exactly on the cap, should accept the deposit",
+			maxTotalValue: "1100",
+			interestRate:  types.ZeroInterestRate,
+		},
+		{
+			name:                "deposit lands one unit past the cap, should reject the whole deposit",
+			maxTotalValue:       "1099",
+			interestRate:        types.ZeroInterestRate,
+			expectedErrContains: "past max total value 1099",
+		},
+		{
+			name:                "cap set below the current vault value, should reject any deposit",
+			maxTotalValue:       "500",
+			interestRate:        types.ZeroInterestRate,
+			expectedErrContains: "past max total value 500",
+		},
+		{
+			name:                "accrued interest pushes the vault past room the deposit would have fit, should reject the deposit",
+			maxTotalValue:       "1100",
+			interestRate:        "0.1",
+			accruedSeconds:      oneYearSeconds,
+			expectedErrContains: "past max total value 1100",
+		},
+		{
+			name:                "negative interest the principal cannot pay leaves value at the cap, should still estimate but reject the deposit",
+			maxTotalValue:       "1050",
+			interestRate:        "-0.1",
+			accruedSeconds:      oneYearSeconds,
+			principalHeldAsNAV:  true,
+			expectedErrContains: "past max total value 1050",
+		},
+	}
+
+	for i, tc := range tests {
+		s.Run(tc.name, func() {
+			underlyingDenom := fmt.Sprintf("capped%d", i)
+			shareDenom := fmt.Sprintf("cappedshare%d", i)
+			setupVault := s.setupCappedVault
+			if tc.principalHeldAsNAV {
+				setupVault = s.setupCappedHeldAssetVault
+			}
+			vault := setupVault(underlyingDenom, shareDenom, principal, tc.interestRate, tc.accruedSeconds, tc.maxTotalValue)
+			depositor := s.CreateAndFundAccount(sdk.NewInt64Coin(underlyingDenom, deposit))
+			depositCoin := sdk.NewInt64Coin(underlyingDenom, deposit)
+
+			estimate, estimateErr := keeper.NewQueryServer(s.simApp.VaultKeeper).EstimateSwapIn(s.ctx, &types.QueryEstimateSwapInRequest{
+				VaultAddress: vault.GetAddress().String(),
+				Assets:       depositCoin,
+			})
+			mintedShares, err := s.k.SwapIn(s.ctx, vault.GetAddress(), depositor, depositCoin)
+
+			s.Require().NoError(estimateErr, "EstimateSwapIn should price deposit %s regardless of cap %q", depositCoin, tc.maxTotalValue)
+			s.Require().True(estimate.Assets.Amount.IsPositive(), "EstimateSwapIn should return a positive share estimate for deposit %s against cap %q", depositCoin, tc.maxTotalValue)
+
+			if tc.expectedErrContains != "" {
+				s.Require().ErrorContains(err, tc.expectedErrContains, "SwapIn of %s should be rejected by cap %q", depositCoin, tc.maxTotalValue)
+				s.assertBalance(depositor, underlyingDenom, math.NewInt(deposit))
+				s.assertBalance(depositor, shareDenom, math.ZeroInt())
+				return
+			}
+
+			s.Require().NoError(err, "SwapIn of %s should be accepted under cap %q", depositCoin, tc.maxTotalValue)
+			expectedShares := utils.ShareScalar.MulRaw(deposit)
+			s.Require().Equal(expectedShares.String(), estimate.Assets.Amount.String(), "EstimateSwapIn should price deposit %s 1:1 like SwapIn for vault %s", depositCoin, vault.GetAddress())
+			s.Require().Equal(expectedShares.String(), mintedShares.Amount.String(), "minted shares should price the deposit 1:1 for vault %s", vault.GetAddress())
+			s.assertBalance(depositor, underlyingDenom, math.ZeroInt())
+			s.assertBalance(vault.PrincipalMarkerAddress(), underlyingDenom, math.NewInt(principal+deposit))
+		})
+	}
+}
+
+func (s *TestSuite) TestSwapIn_ReservesMaxSupplyForBridgedOutShares() {
+	const localAssets = 100
+	const bridgedOutAssets = 40
+
+	tests := []struct {
+		name                string
+		maxSupplyAssets     int64
+		deposit             int64
+		expectedErrContains string
+	}{
+		{
+			name:            "max supply far above total shares, should accept the deposit",
+			maxSupplyAssets: 1_000,
+			deposit:         40,
+		},
+		{
+			name:            "deposit lands total shares exactly on max supply, should accept the deposit",
+			maxSupplyAssets: 140,
+			deposit:         40,
+		},
+		{
+			name:                "deposit lands total shares one asset unit past max supply, should reject the deposit",
+			maxSupplyAssets:     140,
+			deposit:             41,
+			expectedErrContains: "past marker max supply 140000000",
+		},
+		{
+			name:                "local supply has room but total shares already sit on max supply, should reject the deposit",
+			maxSupplyAssets:     100,
+			deposit:             1,
+			expectedErrContains: "past marker max supply 100000000",
+		},
+	}
+
+	for i, tc := range tests {
+		s.Run(tc.name, func() {
+			underlyingDenom := fmt.Sprintf("reserved%d", i)
+			shareDenom := fmt.Sprintf("reservedshare%d", i)
+			bridgedOutShares := sdk.NewCoin(shareDenom, utils.ShareScalar.MulRaw(bridgedOutAssets))
+			sharesBeforeDeposit := utils.ShareScalar.MulRaw(localAssets)
+			maxSupply := utils.ShareScalar.MulRaw(tc.maxSupplyAssets)
+			depositCoin := sdk.NewInt64Coin(underlyingDenom, tc.deposit)
+
+			s.setMarkerMaxSupply(utils.ShareScalar.MulRaw(1_000))
+			vault := s.setupVaultWithBridgedOutShares(underlyingDenom, shareDenom, localAssets, bridgedOutShares)
+			s.setMarkerMaxSupply(maxSupply)
+
+			_, err := s.k.SwapIn(s.ctx, vault.GetAddress(), s.adminAddr, depositCoin)
+
+			expectedTotalShares := sharesBeforeDeposit
+			if tc.expectedErrContains != "" {
+				s.Require().ErrorContains(err, tc.expectedErrContains, "SwapIn of %s should be rejected under max supply %s", depositCoin, maxSupply)
+			} else {
+				s.Require().NoError(err, "SwapIn of %s should be accepted under max supply %s", depositCoin, maxSupply)
+				expectedTotalShares = sharesBeforeDeposit.Add(utils.ShareScalar.MulRaw(tc.deposit))
+			}
+
+			storedVault, err := s.k.GetVault(s.ctx, vault.GetAddress())
+			s.Require().NoError(err, "failed to reload vault %s after SwapIn of %s", shareDenom, depositCoin)
+			s.Require().Equal(expectedTotalShares.String(), storedVault.TotalShares.Amount.String(), "total shares mismatch after SwapIn of %s under max supply %s", depositCoin, maxSupply)
+
+			_, err = keeper.NewMsgServer(s.simApp.VaultKeeper).BridgeMintShares(s.ctx, &types.MsgBridgeMintSharesRequest{
+				VaultAddress: vault.GetAddress().String(),
+				Bridge:       s.adminAddr.String(),
+				Shares:       bridgedOutShares,
+			})
+			s.Require().NoError(err, "bridged-out shares %s should still mint back under max supply %s after SwapIn of %s", bridgedOutShares, maxSupply, depositCoin)
+			s.Require().Equal(expectedTotalShares.String(), s.k.BankKeeper.GetSupply(s.ctx, shareDenom).Amount.String(), "local supply should equal total shares once all bridged-out shares return")
 		})
 	}
 }
@@ -458,7 +625,7 @@ func (s *TestSuite) TestSwapIn_DenyListedDepositor() {
 }
 
 func (s *TestSuite) TestSwapOut_RedeemsInUnderlying() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	blockTime := time.Now().UTC()
 	s.ctx = s.ctx.WithBlockTime(blockTime)
@@ -502,7 +669,7 @@ func (s *TestSuite) TestSwapOut_RedeemsInUnderlying() {
 }
 
 func (s *TestSuite) TestSwapOut_FailsWhenDisabled() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 	redeemerAddr := s.CreateAndFundAccount(sdk.NewCoin(shareDenom, math.NewInt(100)))
@@ -516,7 +683,7 @@ func (s *TestSuite) TestSwapOut_FailsWhenDisabled() {
 }
 
 func (s *TestSuite) TestSwapOut_FailsWithInsufficientShares() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -567,6 +734,92 @@ func (s *TestSuite) TestSwapOut_FailsWhenReconcileFails() {
 	s.assertBalance(vault.GetAddress(), shareDenom, math.ZeroInt())
 
 	s.Require().Zero(s.countPendingSwapOuts(), "a swap out rejected by a failed reconcile should not enqueue a pending request")
+}
+
+func (s *TestSuite) TestAllowSwapAmount_LeadingZeroLimitsEnforcedAsDecimal() {
+	tests := []struct {
+		name           string
+		minLimit       string
+		maxLimit       string
+		amount         int64
+		expectedAllow  bool
+		expectedReason string
+	}{
+		{
+			name:          "amount equal to the decimal value of a leading-zero maximum is allowed",
+			maxLimit:      "0100",
+			amount:        100,
+			expectedAllow: true,
+		},
+		{
+			name:           "amount above the decimal value of a leading-zero maximum is rejected",
+			maxLimit:       "0100",
+			amount:         101,
+			expectedReason: "is above the maximum allowed value",
+		},
+		{
+			name:          "amount equal to the decimal value of a leading-zero minimum is allowed",
+			minLimit:      "010",
+			amount:        10,
+			expectedAllow: true,
+		},
+		{
+			name:           "amount between the octal and decimal readings of a leading-zero minimum is rejected",
+			minLimit:       "010",
+			amount:         9,
+			expectedReason: "is below the minimum required value",
+		},
+		{
+			name:          "leading-zero minimum with a non-octal digit parses and admits a larger amount",
+			minLimit:      "09",
+			amount:        50,
+			expectedAllow: true,
+		},
+	}
+
+	for i, tc := range tests {
+		s.Run(tc.name, func() {
+			underlyingDenom := fmt.Sprintf("zerolimitunder%d", i)
+			vault := s.setupBaseVault(underlyingDenom, fmt.Sprintf("zerolimitvault%d", i))
+			vault.MinSwapInValue, vault.MaxSwapInValue = tc.minLimit, tc.maxLimit
+			vault.MinSwapOutValue, vault.MaxSwapOutValue = tc.minLimit, tc.maxLimit
+			amount := sdk.NewInt64Coin(underlyingDenom, tc.amount)
+
+			swapInAllowed, swapInReason, err := s.k.AllowSwapInAmount(s.ctx, amount, *vault)
+			s.Require().NoError(err, "swap-in of %s against min %q max %q should parse the stored limits", amount, tc.minLimit, tc.maxLimit)
+			s.Assert().Equal(tc.expectedAllow, swapInAllowed, "swap-in of %s against min %q max %q should use the decimal reading", amount, tc.minLimit, tc.maxLimit)
+			s.Assert().Equal(tc.expectedReason, swapInReason, "swap-in denial reason mismatch for %s against min %q max %q", amount, tc.minLimit, tc.maxLimit)
+
+			swapOutAllowed, swapOutReason, err := s.k.AllowSwapOutAmount(s.ctx, amount, *vault)
+			s.Require().NoError(err, "swap-out of %s against min %q max %q should parse the stored limits", amount, tc.minLimit, tc.maxLimit)
+			s.Assert().Equal(tc.expectedAllow, swapOutAllowed, "swap-out of %s against min %q max %q should use the decimal reading", amount, tc.minLimit, tc.maxLimit)
+			s.Assert().Equal(tc.expectedReason, swapOutReason, "swap-out denial reason mismatch for %s against min %q max %q", amount, tc.minLimit, tc.maxLimit)
+		})
+	}
+}
+
+func (s *TestSuite) TestCreateVault_StoresSwapLimitsInCanonicalForm() {
+	underlyingDenom := "canonlimitunder"
+	shareDenom := "canonlimitvault"
+	s.requireAddFinalizeAndActivateMarker(sdk.NewInt64Coin(underlyingDenom, 1_000), s.adminAddr)
+
+	_, err := s.k.CreateVault(s.ctx, &types.MsgCreateVaultRequest{
+		Admin:           s.adminAddr.String(),
+		ShareDenom:      shareDenom,
+		UnderlyingAsset: underlyingDenom,
+		MinSwapInValue:  "010",
+		MinSwapOutValue: "09",
+		MaxSwapInValue:  "0100",
+		MaxSwapOutValue: "00500",
+	})
+	s.Require().NoError(err, "CreateVault should accept leading-zero swap limits for share denom %s", shareDenom)
+
+	vault, err := s.k.GetVault(s.ctx, types.GetVaultAddress(shareDenom))
+	s.Require().NoError(err, "GetVault should find the vault created for share denom %s", shareDenom)
+	s.Assert().Equal("10", vault.MinSwapInValue, "stored MinSwapInValue should be the canonical decimal form of \"010\"")
+	s.Assert().Equal("9", vault.MinSwapOutValue, "stored MinSwapOutValue should be the canonical decimal form of \"09\"")
+	s.Assert().Equal("100", vault.MaxSwapInValue, "stored MaxSwapInValue should be the canonical decimal form of \"0100\"")
+	s.Assert().Equal("500", vault.MaxSwapOutValue, "stored MaxSwapOutValue should be the canonical decimal form of \"00500\"")
 }
 
 func (s *TestSuite) TestSwapOut_LimitsGateOnPostReconcileValuation() {

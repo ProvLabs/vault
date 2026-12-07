@@ -56,7 +56,7 @@ func (app *SimApp) RegisterProvenanceModules() error {
 
 	app.NameKeeper = namekeeper.NewKeeper(
 		app.appCodec,
-		app.GetKey(nametypes.StoreKey),
+		runtime.NewKVStoreService(app.GetKey(nametypes.StoreKey)),
 	)
 
 	app.AttributeKeeper = attributekeeper.NewKeeper(

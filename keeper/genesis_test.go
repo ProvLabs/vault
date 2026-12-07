@@ -42,8 +42,8 @@ func (s *TestSuite) TestVaultGenesis_InitAndExport() {
 					SwapOut: types.PendingSwapOut{
 						Owner:        admin,
 						VaultAddress: vault.Address,
-						RedeemDenom:  "ylds",
-						Shares:       sdk.NewInt64Coin("vshares", 100),
+						RedeemDenom:  underlying,
+						Shares:       sdk.NewInt64Coin(shareDenom, 100),
 						FailureCount: 3,
 					},
 				},
@@ -77,8 +77,9 @@ func (s *TestSuite) TestVaultGenesis_InitAndExport() {
 	s.Require().Equal(int64(10000), exported.PendingSwapOutQueue.Entries[0].Time, "pending swap out entry time mismatch")
 	s.Require().Equal(admin, exported.PendingSwapOutQueue.Entries[0].SwapOut.Owner, "pending swap out entry owner mismatch")
 	s.Require().Equal(vault.Address, exported.PendingSwapOutQueue.Entries[0].SwapOut.VaultAddress, "pending swap out entry vault address mismatch")
-	s.Require().Equal("ylds", exported.PendingSwapOutQueue.Entries[0].SwapOut.RedeemDenom, "pending swap out entry redeem denom mismatch")
+	s.Require().Equal(underlying, exported.PendingSwapOutQueue.Entries[0].SwapOut.RedeemDenom, "pending swap out entry redeem denom mismatch")
 	s.Require().Equal(uint32(3), exported.PendingSwapOutQueue.Entries[0].SwapOut.FailureCount, "pending swap out entry failure count should survive a genesis round trip")
+	s.Require().NoError(exported.Validate(), "ExportGenesis output with a pending swap out queue should pass stateless validation")
 }
 
 func (s *TestSuite) TestInitGenesis_PanicOnInvalidTimeout() {
@@ -94,13 +95,7 @@ func (s *TestSuite) TestInitGenesis_PanicOnInvalidTimeout() {
 			name: "payout timeout exceeds max int64",
 			genState: &types.GenesisState{
 				Params: types.DefaultParams(),
-				Vaults: []types.VaultAccount{
-					func() types.VaultAccount {
-						v := vault
-						v.PeriodTimeout = math.MinInt64
-						return v
-					}(),
-				},
+				Vaults: []types.VaultAccount{vault},
 				PayoutTimeoutQueue: []types.QueueEntry{
 					{Time: uint64(math.MaxInt64) + 1, Addr: vaultAddr},
 				},
@@ -111,13 +106,7 @@ func (s *TestSuite) TestInitGenesis_PanicOnInvalidTimeout() {
 			name: "fee timeout exceeds max int64",
 			genState: &types.GenesisState{
 				Params: types.DefaultParams(),
-				Vaults: []types.VaultAccount{
-					func() types.VaultAccount {
-						v := vault
-						v.FeePeriodTimeout = math.MinInt64
-						return v
-					}(),
-				},
+				Vaults: []types.VaultAccount{vault},
 				FeeTimeoutQueue: []types.QueueEntry{
 					{Time: uint64(math.MaxInt64) + 1, Addr: vaultAddr},
 				},
@@ -152,6 +141,7 @@ func (s *TestSuite) TestVaultGenesis_RoundTrip_FeeTimeoutAndParams() {
 	params := types.Params{
 		TechFeeAddress:    aumFeeAddress.String(),
 		DefaultAumFeeBips: 100,
+		MaxAumFeeBips:     100,
 	}
 
 	genesis := &types.GenesisState{
@@ -195,6 +185,15 @@ func (s *TestSuite) TestVaultGenesis_Params_RoundTrip() {
 			params: types.Params{
 				TechFeeAddress:    techFeeAddress.String(),
 				DefaultAumFeeBips: 100,
+				MaxAumFeeBips:     100,
+			},
+		},
+		{
+			name: "a max aum fee cap above the default should survive export and re-import",
+			params: types.Params{
+				TechFeeAddress:    techFeeAddress.String(),
+				DefaultAumFeeBips: 15,
+				MaxAumFeeBips:     250,
 			},
 		},
 		{
@@ -207,6 +206,7 @@ func (s *TestSuite) TestVaultGenesis_Params_RoundTrip() {
 				TechFeeAddress:       techFeeAddress.String(),
 				DefaultAumFeeBips:    100,
 				GovOnlyVaultCreation: true,
+				MaxAumFeeBips:        100,
 			},
 		},
 	}
@@ -416,56 +416,74 @@ func (s *TestSuite) TestVaultGenesis_InitPanicsOnInvalidPendingSwapOut() {
 
 	tests := []struct {
 		name          string
-		entry         types.PendingSwapOutQueueEntry
+		entries       []types.PendingSwapOutQueueEntry
 		expectedPanic string
 	}{
 		{
 			name:          "bad owner address",
-			entry:         types.PendingSwapOutQueueEntry{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.Owner = "badaddress" })},
+			entries:       []types.PendingSwapOutQueueEntry{{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.Owner = "badaddress" })}},
 			expectedPanic: "invalid vault genesis state: invalid pending swap out at index 0: invalid owner address badaddress: decoding bech32 failed: invalid separator index -1",
 		},
 		{
 			name:          "bad vault address",
-			entry:         types.PendingSwapOutQueueEntry{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.VaultAddress = "badaddress" })},
+			entries:       []types.PendingSwapOutQueueEntry{{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.VaultAddress = "badaddress" })}},
 			expectedPanic: "invalid vault genesis state: invalid vault address in pending swap out queue at index 0: decoding bech32 failed: invalid separator index -1",
 		},
 		{
 			name:          "vault address is not an imported vault",
-			entry:         types.PendingSwapOutQueueEntry{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.VaultAddress = unknownVaultAddr })},
+			entries:       []types.PendingSwapOutQueueEntry{{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.VaultAddress = unknownVaultAddr })}},
 			expectedPanic: fmt.Sprintf("invalid vault genesis state: pending swap out queue vault address at index 0 is not an imported vault: %s", unknownVaultAddr),
 		},
 		{
 			name: "negative escrowed shares amount",
-			entry: types.PendingSwapOutQueueEntry{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) {
+			entries: []types.PendingSwapOutQueueEntry{{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) {
 				swapOut.Shares = sdk.Coin{Denom: shareDenom, Amount: sdkmath.NewInt(-100)}
-			})},
+			})}},
 			expectedPanic: fmt.Sprintf("invalid vault genesis state: invalid pending swap out at index 0: invalid shares: -100%s", shareDenom),
 		},
 		{
 			name:          "nil escrowed shares amount",
-			entry:         types.PendingSwapOutQueueEntry{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.Shares = sdk.Coin{Denom: shareDenom} })},
+			entries:       []types.PendingSwapOutQueueEntry{{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.Shares = sdk.Coin{Denom: shareDenom} })}},
 			expectedPanic: "invalid vault genesis state: invalid pending swap out at index 0: invalid shares: <nil>" + shareDenom,
 		},
 		{
 			name:          "zero escrowed shares amount",
-			entry:         types.PendingSwapOutQueueEntry{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.Shares = sdk.NewInt64Coin(shareDenom, 0) })},
+			entries:       []types.PendingSwapOutQueueEntry{{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.Shares = sdk.NewInt64Coin(shareDenom, 0) })}},
 			expectedPanic: "invalid vault genesis state: invalid pending swap out at index 0: shares cannot be zero",
 		},
 		{
 			name:          "empty redeem denom",
-			entry:         types.PendingSwapOutQueueEntry{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.RedeemDenom = "" })},
+			entries:       []types.PendingSwapOutQueueEntry{{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.RedeemDenom = "" })}},
 			expectedPanic: "invalid vault genesis state: invalid pending swap out at index 0: redeem denom cannot be empty",
 		},
 		{
 			name:          "negative entry time",
-			entry:         types.PendingSwapOutQueueEntry{Time: -1, Id: 1, SwapOut: validSwapOut},
+			entries:       []types.PendingSwapOutQueueEntry{{Time: -1, Id: 1, SwapOut: validSwapOut}},
 			expectedPanic: "invalid vault genesis state: pending swap out queue entry at index 0 has negative time -1",
+		},
+		{
+			name:          "redeem denom is not the vault underlying asset",
+			entries:       []types.PendingSwapOutQueueEntry{{Time: 10_000, Id: 1, SwapOut: swapOutWith(func(swapOut *types.PendingSwapOut) { swapOut.RedeemDenom = "othercoin" })}},
+			expectedPanic: fmt.Sprintf("invalid vault genesis state: pending swap out queue entry at index 0 redeem denom %q is not the underlying asset %q of vault %s", "othercoin", underlying, vaultAddr),
+		},
+		{
+			name: "duplicate id across two entries",
+			entries: []types.PendingSwapOutQueueEntry{
+				{Time: 10_000, Id: 1, SwapOut: validSwapOut},
+				{Time: 20_000, Id: 1, SwapOut: validSwapOut},
+			},
+			expectedPanic: "invalid vault genesis state: duplicate pending swap out queue id 1 at index 1",
+		},
+		{
+			name:          "entry id equal to the latest sequence number",
+			entries:       []types.PendingSwapOutQueueEntry{{Time: 10_000, Id: genesisPendingSwapOutLatestSequenceNumber, SwapOut: validSwapOut}},
+			expectedPanic: fmt.Sprintf("invalid vault genesis state: pending swap out queue latest sequence number %d must exceed the highest entry id %d", genesisPendingSwapOutLatestSequenceNumber, genesisPendingSwapOutLatestSequenceNumber),
 		},
 	}
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
-			genesis := buildSingleVaultPendingSwapOutGenesisState(shareDenom, underlying, admin, tc.entry)
+			genesis := buildSingleVaultPendingSwapOutGenesisState(shareDenom, underlying, admin, tc.entries...)
 			s.Require().PanicsWithError(tc.expectedPanic, func() { s.k.InitGenesis(s.ctx, genesis) },
 				"InitGenesis should reject a pending swap out with %s", tc.name)
 		})
@@ -1078,7 +1096,7 @@ func (s *TestSuite) TestVaultGenesis_ExportPanicsOnNAVKeyValueDenomMismatch() {
 }
 
 func (s *TestSuite) TestInitGenesis_SeedsTotalValueForVaultReachedThroughTheAuthStore() {
-	underlying := "ylds"
+	underlying := "uylds.fcc"
 	shareDenom := "vshare"
 	const parked = 4_242
 

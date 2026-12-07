@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Public issue tracker
+    url: https://github.com/ProvLabs/vault/issues
+    about: Issues reported by or visible to external users live in the public ProvLabs/vault repo.
+  - name: Report a vulnerability
+    url: https://github.com/ProvLabs/vault/security/advisories/new
+    about: Report suspected vulnerabilities privately. Do not open an issue.

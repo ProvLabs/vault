@@ -185,6 +185,9 @@ func (k msgServer) UpdateMaxInterestRate(goCtx context.Context, msg *types.MsgUp
 }
 
 // UpdateInterestRate updates the interest rate for a vault.
+//
+// On a paused vault it records DesiredInterestRate, holds CurrentInterestRate at zero, and
+// leaves accrual halted; resumeVault applies the desired rate on unpause.
 func (k msgServer) UpdateInterestRate(goCtx context.Context, msg *types.MsgUpdateInterestRateRequest) (*types.MsgUpdateInterestRateResponse, error) {
 	ctx := sdk.UnwrapSDKContext(goCtx)
 
@@ -215,13 +218,23 @@ func (k msgServer) UpdateInterestRate(goCtx context.Context, msg *types.MsgUpdat
 		msg.NewRate = types.ZeroInterestRate
 	}
 
+	if vault.Paused {
+		if err = k.haltVaultAccrual(ctx, vault); err != nil {
+			return nil, fmt.Errorf("failed to halt accrual on paused vault: %w", err)
+		}
+		if err = k.UpdateInterestRates(ctx, vault, types.ZeroInterestRate, msg.NewRate); err != nil {
+			return nil, fmt.Errorf("failed to update desired interest rate on paused vault: %w", err)
+		}
+		return &types.MsgUpdateInterestRateResponse{}, nil
+	}
+
 	curRate, err := sdkmath.LegacyNewDecFromStr(vault.CurrentInterestRate)
 	if err != nil {
 		return nil, fmt.Errorf("invalid current rate: %w", err)
 	}
 
 	prevEnabled := vault.InterestEnabled()
-	if !curRate.IsZero() && !vault.Paused {
+	if !curRate.IsZero() {
 		if err := k.reconcileVault(ctx, vault); err != nil {
 			return nil, fmt.Errorf("failed to reconcile before rate change: %w", err)
 		}
@@ -352,6 +365,26 @@ func (k msgServer) UpdateMaxSwapOutValue(goCtx context.Context, msg *types.MsgUp
 	}
 
 	return &types.MsgUpdateMaxSwapOutValueResponse{}, nil
+}
+
+// UpdateMaxTotalValue sets the maximum net total vault value that swap-ins may reach.
+func (k msgServer) UpdateMaxTotalValue(goCtx context.Context, msg *types.MsgUpdateMaxTotalValueRequest) (*types.MsgUpdateMaxTotalValueResponse, error) {
+	ctx := sdk.UnwrapSDKContext(goCtx)
+
+	vaultAddr := sdk.MustAccAddressFromBech32(msg.VaultAddress)
+	vault, err := k.getVault(ctx, vaultAddr)
+	if err != nil {
+		return nil, err
+	}
+	if err := vault.ValidateManagementAuthority(msg.Authority); err != nil {
+		return nil, fmt.Errorf("unauthorized: %w", err)
+	}
+
+	if err := k.SetMaxTotalValue(ctx, vault, msg.MaxTotalValue, msg.Authority); err != nil {
+		return nil, fmt.Errorf("failed to set max total value: %w", err)
+	}
+
+	return &types.MsgUpdateMaxTotalValueResponse{}, nil
 }
 
 // ToggleSwapIn enables or disables swap-in operations for a vault.
@@ -892,8 +925,8 @@ func (k msgServer) UpdateVaultAUMFeeBips(goCtx context.Context, msg *types.MsgUp
 		return nil, fmt.Errorf("unauthorized: %s is not the tech fee address", msg.Authority)
 	}
 
-	if msg.AumFeeBips > 10_000 {
-		return nil, fmt.Errorf("invalid AUM fee bips: %d (max 10000)", msg.AumFeeBips)
+	if msg.AumFeeBips > params.MaxAumFeeBips {
+		return nil, fmt.Errorf("invalid AUM fee bips: %d exceeds max_aum_fee_bips %d", msg.AumFeeBips, params.MaxAumFeeBips)
 	}
 
 	if err := k.Keeper.UpdateVaultAUMFeeBips(ctx, vault, msg.AumFeeBips, msg.Authority); err != nil {

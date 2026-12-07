@@ -31,6 +31,7 @@ const (
 	Msg_UpdateMinSwapOutValue_FullMethodName  = "/provlabs.vault.v1.Msg/UpdateMinSwapOutValue"
 	Msg_UpdateMaxSwapInValue_FullMethodName   = "/provlabs.vault.v1.Msg/UpdateMaxSwapInValue"
 	Msg_UpdateMaxSwapOutValue_FullMethodName  = "/provlabs.vault.v1.Msg/UpdateMaxSwapOutValue"
+	Msg_UpdateMaxTotalValue_FullMethodName    = "/provlabs.vault.v1.Msg/UpdateMaxTotalValue"
 	Msg_ToggleSwapIn_FullMethodName           = "/provlabs.vault.v1.Msg/ToggleSwapIn"
 	Msg_ToggleSwapOut_FullMethodName          = "/provlabs.vault.v1.Msg/ToggleSwapOut"
 	Msg_DepositInterestFunds_FullMethodName   = "/provlabs.vault.v1.Msg/DepositInterestFunds"
@@ -78,6 +79,7 @@ type MsgClient interface {
 	// UpdateMaxInterestRate sets the maximum allowed annual interest rate for a vault.
 	UpdateMaxInterestRate(ctx context.Context, in *MsgUpdateMaxInterestRateRequest, opts ...grpc.CallOption) (*MsgUpdateMaxInterestRateResponse, error)
 	// UpdateInterestRate allows the interest admin to update the current annual interest rate within limits.
+	// On a paused vault it records only the desired rate, which takes effect on unpause.
 	UpdateInterestRate(ctx context.Context, in *MsgUpdateInterestRateRequest, opts ...grpc.CallOption) (*MsgUpdateInterestRateResponse, error)
 	// UpdateWithdrawalDelay allows updating the withdrawal delay for a vault.
 	UpdateWithdrawalDelay(ctx context.Context, in *MsgUpdateWithdrawalDelayRequest, opts ...grpc.CallOption) (*MsgUpdateWithdrawalDelayResponse, error)
@@ -89,6 +91,8 @@ type MsgClient interface {
 	UpdateMaxSwapInValue(ctx context.Context, in *MsgUpdateMaxSwapInValueRequest, opts ...grpc.CallOption) (*MsgUpdateMaxSwapInValueResponse, error)
 	// UpdateMaxSwapOutValue sets the maximum allowed value for a swap-out operation.
 	UpdateMaxSwapOutValue(ctx context.Context, in *MsgUpdateMaxSwapOutValueRequest, opts ...grpc.CallOption) (*MsgUpdateMaxSwapOutValueResponse, error)
+	// UpdateMaxTotalValue sets the maximum net total vault value that swap-ins may reach.
+	UpdateMaxTotalValue(ctx context.Context, in *MsgUpdateMaxTotalValueRequest, opts ...grpc.CallOption) (*MsgUpdateMaxTotalValueResponse, error)
 	// ToggleSwapIn allows enabling or disabling swap-in operations for a vault.
 	ToggleSwapIn(ctx context.Context, in *MsgToggleSwapInRequest, opts ...grpc.CallOption) (*MsgToggleSwapInResponse, error)
 	// ToggleSwapOut allows enabling or disabling swap-out operations for a vault.
@@ -280,6 +284,16 @@ func (c *msgClient) UpdateMaxSwapOutValue(ctx context.Context, in *MsgUpdateMaxS
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MsgUpdateMaxSwapOutValueResponse)
 	err := c.cc.Invoke(ctx, Msg_UpdateMaxSwapOutValue_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *msgClient) UpdateMaxTotalValue(ctx context.Context, in *MsgUpdateMaxTotalValueRequest, opts ...grpc.CallOption) (*MsgUpdateMaxTotalValueResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MsgUpdateMaxTotalValueResponse)
+	err := c.cc.Invoke(ctx, Msg_UpdateMaxTotalValue_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -529,6 +543,7 @@ type MsgServer interface {
 	// UpdateMaxInterestRate sets the maximum allowed annual interest rate for a vault.
 	UpdateMaxInterestRate(context.Context, *MsgUpdateMaxInterestRateRequest) (*MsgUpdateMaxInterestRateResponse, error)
 	// UpdateInterestRate allows the interest admin to update the current annual interest rate within limits.
+	// On a paused vault it records only the desired rate, which takes effect on unpause.
 	UpdateInterestRate(context.Context, *MsgUpdateInterestRateRequest) (*MsgUpdateInterestRateResponse, error)
 	// UpdateWithdrawalDelay allows updating the withdrawal delay for a vault.
 	UpdateWithdrawalDelay(context.Context, *MsgUpdateWithdrawalDelayRequest) (*MsgUpdateWithdrawalDelayResponse, error)
@@ -540,6 +555,8 @@ type MsgServer interface {
 	UpdateMaxSwapInValue(context.Context, *MsgUpdateMaxSwapInValueRequest) (*MsgUpdateMaxSwapInValueResponse, error)
 	// UpdateMaxSwapOutValue sets the maximum allowed value for a swap-out operation.
 	UpdateMaxSwapOutValue(context.Context, *MsgUpdateMaxSwapOutValueRequest) (*MsgUpdateMaxSwapOutValueResponse, error)
+	// UpdateMaxTotalValue sets the maximum net total vault value that swap-ins may reach.
+	UpdateMaxTotalValue(context.Context, *MsgUpdateMaxTotalValueRequest) (*MsgUpdateMaxTotalValueResponse, error)
 	// ToggleSwapIn allows enabling or disabling swap-in operations for a vault.
 	ToggleSwapIn(context.Context, *MsgToggleSwapInRequest) (*MsgToggleSwapInResponse, error)
 	// ToggleSwapOut allows enabling or disabling swap-out operations for a vault.
@@ -652,6 +669,9 @@ func (UnimplementedMsgServer) UpdateMaxSwapInValue(context.Context, *MsgUpdateMa
 }
 func (UnimplementedMsgServer) UpdateMaxSwapOutValue(context.Context, *MsgUpdateMaxSwapOutValueRequest) (*MsgUpdateMaxSwapOutValueResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateMaxSwapOutValue not implemented")
+}
+func (UnimplementedMsgServer) UpdateMaxTotalValue(context.Context, *MsgUpdateMaxTotalValueRequest) (*MsgUpdateMaxTotalValueResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpdateMaxTotalValue not implemented")
 }
 func (UnimplementedMsgServer) ToggleSwapIn(context.Context, *MsgToggleSwapInRequest) (*MsgToggleSwapInResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ToggleSwapIn not implemented")
@@ -952,6 +972,24 @@ func _Msg_UpdateMaxSwapOutValue_Handler(srv interface{}, ctx context.Context, de
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(MsgServer).UpdateMaxSwapOutValue(ctx, req.(*MsgUpdateMaxSwapOutValueRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Msg_UpdateMaxTotalValue_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MsgUpdateMaxTotalValueRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MsgServer).UpdateMaxTotalValue(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Msg_UpdateMaxTotalValue_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MsgServer).UpdateMaxTotalValue(ctx, req.(*MsgUpdateMaxTotalValueRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1406,6 +1444,10 @@ var Msg_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateMaxSwapOutValue",
 			Handler:    _Msg_UpdateMaxSwapOutValue_Handler,
+		},
+		{
+			MethodName: "UpdateMaxTotalValue",
+			Handler:    _Msg_UpdateMaxTotalValue_Handler,
 		},
 		{
 			MethodName: "ToggleSwapIn",

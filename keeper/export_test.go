@@ -119,9 +119,11 @@ func (k Keeper) TestAccessor_setShareDenomNAV(t *testing.T, ctx context.Context,
 // assert the scaled-volume behavior against the real constant rather than a duplicated literal.
 var NavReferenceVolume = navReferenceVolume
 
-// MigrationInvalidVaultPauseReason exposes the unexported migrationInvalidVaultPauseReason so
-// migration tests assert against the real constant rather than a duplicated literal.
-var MigrationInvalidVaultPauseReason = migrationInvalidVaultPauseReason
+// TestAccessor_rebuildNAVCounts exposes this keeper's rebuildNAVCounts function for unit tests.
+func (k Keeper) TestAccessor_rebuildNAVCounts(t *testing.T, ctx context.Context) error {
+	t.Helper()
+	return k.rebuildNAVCounts(sdk.UnwrapSDKContext(ctx))
+}
 
 // TestAccessor_publishShareNav exposes this keeper's publishShareNav function for unit tests.
 func (k Keeper) TestAccessor_publishShareNav(t *testing.T, ctx context.Context, vault *types.VaultAccount) error {
@@ -175,7 +177,7 @@ func (k Keeper) TestAccessor_sendAUMFee(t *testing.T, ctx context.Context, vault
 }
 
 // TestAccessor_capAumFeeLiability exposes the capAumFeeLiability function for unit tests.
-func (k Keeper) TestAccessor_capAumFeeLiability(t *testing.T, carried, accrued, grossTVV sdkmath.Int) (sdkmath.Int, bool) {
+func (k Keeper) TestAccessor_capAumFeeLiability(t *testing.T, carried, accrued, grossTVV sdkmath.Int) (sdkmath.Int, sdkmath.Int) {
 	t.Helper()
 	return capAumFeeLiability(carried, accrued, grossTVV)
 }

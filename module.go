@@ -32,20 +32,14 @@ import (
 
 // ConsensusVersion defines the current x/vault module consensus version.
 //
-// Bumped from 1 to 2 to accompany Migrator.Migrate1to2, which flattens every
-// vault to single-denom on its underlying asset (defaulting nav_authority to the
-// vault admin) and enables deposit protection when a vault's share marker can be loaded.
+// Bumped from 3 to 4 to accompany Migrator.Migrate3to4, which normalizes the
+// legacy empty InterestRemainder and FeeRemainder fields on every VaultAccount
+// to an explicit zero for the accrual dust carry and rewrites legacy
+// non-decimal swap limits in base-10.
 //
-// Bumped from 2 to 3 to accompany Migrator.Migrate2to3, which enables the
-// gov_only_vault_creation param on mainnet and materializes every vault's total
-// value. The materialized total is new module state that the total-value invariant
-// requires to be present, so it has to be seeded at upgrade time rather than left
-// to the lazy repair in GetTVV.
-//
-// A handler per step is registered in RegisterServices so the SDK module manager
-// can drive the migrations via RunMigrations when an upstream upgrade handler
-// advances the chain.
-const ConsensusVersion = 3
+// RegisterServices registers a handler from version 3 only. A chain below
+// version 3 has to upgrade through v1.2.4, the last release carrying the earlier handlers.
+const ConsensusVersion = 4
 
 var (
 	_ module.AppModuleBasic      = AppModule{}
@@ -168,11 +162,8 @@ func (m AppModule) RegisterServices(cfg module.Configurator) {
 	types.RegisterQueryServer(cfg.QueryServer(), keeper.NewQueryServer(m.keeper))
 
 	migrator := keeper.NewMigrator(m.keeper)
-	if err := cfg.RegisterMigration(types.ModuleName, 1, migrator.Migrate1to2); err != nil {
-		panic(fmt.Sprintf("failed to register %s v1->v2 migration: %v", types.ModuleName, err))
-	}
-	if err := cfg.RegisterMigration(types.ModuleName, 2, migrator.Migrate2to3); err != nil {
-		panic(fmt.Sprintf("failed to register %s v2->v3 migration: %v", types.ModuleName, err))
+	if err := cfg.RegisterMigration(types.ModuleName, 3, migrator.Migrate3to4); err != nil {
+		panic(fmt.Sprintf("failed to register %s v3->v4 migration: %v", types.ModuleName, err))
 	}
 }
 
@@ -211,7 +202,7 @@ func (AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Use:       "create [authority] [admin] [share_denom] [underlying_asset]",
 					Alias:     []string{"c", "new"},
 					Short:     "Create a new vault",
-					Long:      "Create a new vault with an underlying asset and share denom, administered by the designated admin. Optionally set a withdrawal delay that queues swap-outs until the delay elapses. The authority is the signer: when the module's gov_only_vault_creation param is enabled it must be the governance module account, so the command is run with --generate-only and the message submitted as a governance proposal; otherwise it can be any account creating the vault directly.",
+					Long:      "Create a new vault with an underlying asset and share denom, administered by the designated admin. Optionally set a withdrawal delay that queues swap-outs until the delay elapses. The authority is the signer: when the module's gov_only_vault_creation param is enabled it must be the governance module account, so the command is run with --generate-only and the message submitted as a governance proposal; otherwise it can be any account creating the vault directly. A share marker created in advance in the Proposed status with deposit access required is adopted when the authority holds admin access on it.",
 					Example:   fmt.Sprintf("%s create %s %s svnhash nhash --withdrawal-delay-seconds 86400\n%s create %s %s svnhash nhash --withdrawal-delay-seconds 86400 --generate-only", txStart, exampleAdminAddr, exampleAdminAddr, txStart, exampleAuthorityAddr, exampleAdminAddr),
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{
 						{ProtoField: fieldAuthority},
@@ -375,6 +366,19 @@ func (AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 						{ProtoField: fieldAuthority},
 						{ProtoField: fieldVaultAddress},
 						{ProtoField: "max_swap_out_value"},
+					},
+				},
+				{
+					RpcMethod: "UpdateMaxTotalValue",
+					Use:       "update-max-total-value [authority] [vault_address] [max_total_value]",
+					Alias:     []string{"umaxtv"},
+					Short:     "Update the maximum total vault value that swap-ins may reach",
+					Long:      "Set a cap on net total vault value. Swap-ins that would push the vault past it are rejected. Pass an empty string to clear. Value is in underlying_asset units.",
+					Example:   fmt.Sprintf("%s update-max-total-value %s %s 1000000", txStart, exampleAuthorityAddr, exampleVaultAddr),
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{
+						{ProtoField: fieldAuthority},
+						{ProtoField: fieldVaultAddress},
+						{ProtoField: "max_total_value"},
 					},
 				},
 				{
@@ -563,7 +567,7 @@ func (AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Alias:     []string{"up"},
 					Short:     "Update module parameters",
 					Long:      "Update the module-level parameters. Requires governance authority.",
-					Example:   fmt.Sprintf("%s update-params %s '{\"tech_fee_address\":\"%s\",\"default_aum_fee_bips\":15}'", txStart, exampleAuthorityAddr, exampleAuthorityAddr),
+					Example:   fmt.Sprintf("%s update-params %s '{\"tech_fee_address\":\"%s\",\"default_aum_fee_bips\":15,\"max_aum_fee_bips\":100}'", txStart, exampleAuthorityAddr, exampleAuthorityAddr),
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{
 						{ProtoField: fieldAuthority},
 						{ProtoField: "params"},

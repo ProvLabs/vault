@@ -70,7 +70,7 @@ Processing model (safe “collect-then-mutate”):
    cannot be loaded is dequeued as cleanup.
 3. **For each vault**:
 
-   * Compute `periodDuration` as `timeout - PeriodStart` (fallback to `now - PeriodStart` if needed).
+   * Compute `periodDuration` as `now - PeriodStart`, the window `PerformVaultInterestTransfer` settles.
    * **Check ability to pay/refund** over `periodDuration` via `CanPayInterestDuration`.
 
      * If **insufficient** → **retire** the vault: set `current_rate = "0"` (interest disabled, desired
@@ -144,7 +144,9 @@ This advances vaults from the **verification set**:
 2. **Transition each collected vault individually**, classified by whether it can cover the
    **forecast window** (see below):
 
-   * **Payable** → enqueue the next timeout (`SafeEnqueuePayoutTimeout`).
+   * **Payable** → enqueue the next timeout with `PeriodStart` preserved (`ReschedulePayoutTimeout`),
+     so a promotion that lands in a later block than the one that started the period still settles
+     the whole interval at the next reconcile.
    * **Depleted** → disable interest (`current_rate = "0"`; desired preserved).
    * **Unforecastable** (the payout-ability check itself errored, e.g. an unreadable NAV) → defer to
      the next timeout window with `PeriodStart` preserved, so a persistent error backs off to one
@@ -178,14 +180,19 @@ an error out of `EndBlocker` would halt the chain.
   No-op if paused. Ensures both interest and AUM fees are reconciled before any balance-changing action. Uses a single `CacheContext` to ensure both transfers are atomic.
 
 * **PerformVaultInterestTransfer**
-  Computes `interestEarned = f(principal, currentRate, duration)`.
+  Computes `interestEarned = f(principal, currentRate, duration)`, folding in the vault's stored
+  `interest_remainder` before truncating to whole units and persisting the new sub-unit fraction,
+  so no sub-unit interest is discarded at settlement.
 
   * **Positive** → transfer from **reserves (vault account)** → **principal (marker account)**.
   * **Negative** → refund from **principal** → **reserves** (bounded by available principal).
+    A capped reclaim forgives only the unpaid whole units; the `interest_remainder` is still carried.
     Emits `EventVaultReconcile`.
 
 * **PerformVaultFeeTransfer**
-  Computes the 15 bps (0.15% annual) technology fee based on **Gross TVV**.
+  Computes the 15 bps (0.15% annual) technology fee based on **Gross TVV**, folding in the vault's
+  stored `fee_remainder` before truncating to whole units and persisting the new sub-unit fraction,
+  so no sub-unit fee is discarded at collection.
   - Collects fee in the vault's `underlying_asset`.
   - Transfers from **principal (marker account)** → ProvLabs collection address.
   - Caps collection at available `underlying_asset` balance.
@@ -241,7 +248,9 @@ Any non-zero delay also carries a jitter of `request_id % SwapOutRetryJitterSpre
 
 * **AutoReconcilePayoutDuration = 24 hours**
   Used when deciding if a vault remains **payable**.
-  `handleReconciledVaults` classifies each vault with `CanPayInterestDuration` over this window:
+  `handleReconciledVaults` classifies each vault with `CanPayInterestDuration` over this window plus
+  the seconds already accrued since `PeriodStart`, because promotion preserves `PeriodStart` and the
+  next payout timeout settles both:
 
   * **Positive interest** → must have reserves ≥ forecasted interest.
   * **Negative interest** → principal must be > 0.

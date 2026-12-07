@@ -46,13 +46,13 @@ func (gs GenesisState) Validate() error {
 		}
 		payoutQueueAddrs[entry.Addr] = true
 
-		expectedPeriodTimeout := uint64(v.PeriodTimeout) //nolint:gosec // G115: PeriodTimeout is validated non-negative.
-		if entry.Time != expectedPeriodTimeout {
-			return fmt.Errorf("payout timeout queue time mismatch for vault %s: expected %d, got %d", entry.Addr, expectedPeriodTimeout, entry.Time)
-		}
-
 		if entry.Time > math.MaxInt64 {
 			return fmt.Errorf("payout timeout queue entry at index %d has time %d which exceeds max int64", i, entry.Time)
+		}
+
+		expectedPeriodTimeout := uint64(v.PeriodTimeout) //nolint:gosec // G115: the vault passed Validate, which rejects a negative PeriodTimeout.
+		if entry.Time != expectedPeriodTimeout {
+			return fmt.Errorf("payout timeout queue time mismatch for vault %s: expected %d, got %d", entry.Addr, expectedPeriodTimeout, entry.Time)
 		}
 	}
 
@@ -92,34 +92,18 @@ func (gs GenesisState) Validate() error {
 		}
 		feeQueueAddrs[entry.Addr] = true
 
-		expectedFeePeriodTimeout := uint64(v.FeePeriodTimeout) //nolint:gosec // G115: FeePeriodTimeout is validated non-negative.
-		if entry.Time != expectedFeePeriodTimeout {
-			return fmt.Errorf("fee timeout queue time mismatch for vault %s: expected %d, got %d", entry.Addr, expectedFeePeriodTimeout, entry.Time)
-		}
-
 		if entry.Time > math.MaxInt64 {
 			return fmt.Errorf("fee timeout queue entry at index %d has time %d which exceeds max int64", i, entry.Time)
 		}
+
+		expectedFeePeriodTimeout := uint64(v.FeePeriodTimeout) //nolint:gosec // G115: the vault passed Validate, which rejects a negative FeePeriodTimeout.
+		if entry.Time != expectedFeePeriodTimeout {
+			return fmt.Errorf("fee timeout queue time mismatch for vault %s: expected %d, got %d", entry.Addr, expectedFeePeriodTimeout, entry.Time)
+		}
 	}
 
-	if gs.PendingSwapOutQueue.Entries != nil {
-		for i, entry := range gs.PendingSwapOutQueue.Entries {
-			if entry.SwapOut.VaultAddress == "" {
-				return fmt.Errorf("nil SwapOut in pending swap out queue at index %d", i)
-			}
-			if _, err := sdk.AccAddressFromBech32(entry.SwapOut.VaultAddress); err != nil {
-				return fmt.Errorf("invalid vault address in pending swap out queue at index %d: %w", i, err)
-			}
-			if _, exists := vaults[entry.SwapOut.VaultAddress]; !exists {
-				return fmt.Errorf("pending swap out queue vault address at index %d is not an imported vault: %s", i, entry.SwapOut.VaultAddress)
-			}
-			if err := entry.SwapOut.Validate(); err != nil {
-				return fmt.Errorf("invalid pending swap out at index %d: %w", i, err)
-			}
-			if entry.Time < 0 {
-				return fmt.Errorf("pending swap out queue entry at index %d has negative time %d", i, entry.Time)
-			}
-		}
+	if err := gs.validatePendingSwapOutQueue(vaults); err != nil {
+		return err
 	}
 
 	navKeys := make(map[string]bool)
@@ -159,5 +143,48 @@ func (gs GenesisState) Validate() error {
 		navKeys[key] = true
 	}
 
+	return nil
+}
+
+// validatePendingSwapOutQueue checks each pending swap-out entry against its
+// owning vault and enforces the two cross-entry invariants the queue's storage
+// relies on: ids are unique because the queue keeps a unique index on them, and
+// the latest sequence number exceeds every imported id because it is the next id
+// the runtime hands out.
+func (gs GenesisState) validatePendingSwapOutQueue(vaults map[string]VaultAccount) error {
+	seenIDs := make(map[uint64]bool, len(gs.PendingSwapOutQueue.Entries))
+	var highestID uint64
+	for i, entry := range gs.PendingSwapOutQueue.Entries {
+		if entry.SwapOut.VaultAddress == "" {
+			return fmt.Errorf("nil SwapOut in pending swap out queue at index %d", i)
+		}
+		if _, err := sdk.AccAddressFromBech32(entry.SwapOut.VaultAddress); err != nil {
+			return fmt.Errorf("invalid vault address in pending swap out queue at index %d: %w", i, err)
+		}
+		v, exists := vaults[entry.SwapOut.VaultAddress]
+		if !exists {
+			return fmt.Errorf("pending swap out queue vault address at index %d is not an imported vault: %s", i, entry.SwapOut.VaultAddress)
+		}
+		if err := entry.SwapOut.Validate(); err != nil {
+			return fmt.Errorf("invalid pending swap out at index %d: %w", i, err)
+		}
+		if entry.Time < 0 {
+			return fmt.Errorf("pending swap out queue entry at index %d has negative time %d", i, entry.Time)
+		}
+		if entry.SwapOut.RedeemDenom != v.UnderlyingAsset {
+			return fmt.Errorf("pending swap out queue entry at index %d redeem denom %q is not the underlying asset %q of vault %s", i, entry.SwapOut.RedeemDenom, v.UnderlyingAsset, entry.SwapOut.VaultAddress)
+		}
+		if seenIDs[entry.Id] {
+			return fmt.Errorf("duplicate pending swap out queue id %d at index %d", entry.Id, i)
+		}
+		seenIDs[entry.Id] = true
+		if entry.Id > highestID {
+			highestID = entry.Id
+		}
+	}
+
+	if len(seenIDs) > 0 && gs.PendingSwapOutQueue.LatestSequenceNumber <= highestID {
+		return fmt.Errorf("pending swap out queue latest sequence number %d must exceed the highest entry id %d", gs.PendingSwapOutQueue.LatestSequenceNumber, highestID)
+	}
 	return nil
 }

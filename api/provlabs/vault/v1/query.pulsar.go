@@ -12146,7 +12146,8 @@ type QueryVaultResponse struct {
 	// total_vault_value is the estimated total value of the vault in its
 	// underlying asset. It includes current principal and estimated unpaid
 	// interest (at query block height), but excludes reserves. The value is approximate and may differ
-	// from the reconciled amount.
+	// from the reconciled amount. For a paused vault it is the frozen paused_balance, with no
+	// interest or fee projected.
 	TotalVaultValue *v1beta11.Coin `protobuf:"bytes,4,opt,name=total_vault_value,json=totalVaultValue,proto3" json:"total_vault_value,omitempty"`
 }
 

@@ -29,7 +29,7 @@ var ErrInternalNAVNotFound = errors.New("internal NAV entry not found")
 var ErrInternalNAVPriceCycle = errors.New("internal NAV price chain contains a cycle")
 
 // ErrNoMaterializedTotalValue is returned for a vault with no TotalValues entry. Seeding one is
-// the job of creation, genesis import and the migration, so reaching this means the vault was
+// the job of creation and genesis import, so reaching this means the vault was
 // skipped as unvaluable by one of them. See spec/02_state.md.
 var ErrNoMaterializedTotalValue = errors.New("vault has no materialized total value")
 
@@ -170,8 +170,10 @@ func (k Keeper) ToUnderlyingAssetAmount(ctx sdk.Context, vault types.VaultAccoun
 // Gross and net are not interchangeable, and which one a caller wants is a policy decision:
 //   - The AUM fee is assessed on gross, so the fee accrues on assets under management rather
 //     than on equity that already has the fee netted out (see PerformVaultFeeTransfer).
-//   - Share pricing, share-NAV publication and interest accrual use GetNetTVV, because those
-//     must reflect equity actually owned by shareholders.
+//   - Share pricing and share-NAV publication use GetNetTVV, because those must reflect equity
+//     actually owned by shareholders.
+//   - Interest accrual uses gross, so interest is earned on assets under management rather
+//     than on equity net of the fee liability (see PerformVaultInterestTransfer).
 //   - Solvency and reserve checks use gross, since a liability owed does not change what is on
 //     hand to pay out with.
 //
@@ -221,7 +223,7 @@ func (k Keeper) storedTotalValue(ctx sdk.Context, vault types.VaultAccount) (mat
 // RecomputeTotalValue derives a vault's total value from state, stores it, and returns it.
 //
 // This is a seeding path, not a repair path available to consensus code: the walk is unbounded in
-// the number of denoms the vault prices. Callers are limited to genesis, the migration and vault
+// the number of denoms the vault prices. Callers are limited to genesis and vault
 // creation. See spec/02_state.md.
 func (k Keeper) RecomputeTotalValue(ctx sdk.Context, vault types.VaultAccount) (math.Int, error) {
 	total, err := k.WalkTotalValue(ctx, vault)
@@ -271,7 +273,7 @@ func (k Keeper) WalkTotalValue(ctx sdk.Context, vault types.VaultAccount) (math.
 }
 
 // InitTotalValue seeds a new vault's materialized total by deriving it rather than assuming zero,
-// since its principal address may already hold a balance sent there before the vault existed. The
+// so the stored total starts out agreeing with WalkTotalValue. The
 // walk is bounded here: a vault being created prices no denoms yet.
 func (k Keeper) InitTotalValue(ctx sdk.Context, vault *types.VaultAccount) error {
 	if _, err := k.RecomputeTotalValue(ctx, *vault); err != nil {
@@ -283,7 +285,7 @@ func (k Keeper) InitTotalValue(ctx sdk.Context, vault *types.VaultAccount) error
 // HydrateTotalValues derives and stores the materialized total for every vault in the lookup,
 // resolving that lookup exactly as the total-value invariant does so the two cannot disagree about
 // which vaults must end up with an entry. A vault that cannot be valued is logged and skipped,
-// because aborting an upgrade or a genesis import over one bad vault is worse; the invariant passes
+// because aborting a genesis import over one bad vault is worse; the invariant passes
 // over that vault too, having no reference of its own to compare against.
 func (k Keeper) HydrateTotalValues(ctx sdk.Context) error {
 	vaults, _, err := k.resolveVaults(ctx, "materializing total values")
@@ -509,11 +511,18 @@ func (k Keeper) ConvertSharesToRedeemCoin(ctx sdk.Context, vault types.VaultAcco
 //     CalculateVaultTotalAssets, producing a best-effort TVV as of the query
 //     block. The result is floor-rounded and suitable for pro-rata calculations.
 //
-// If the vault is paused, the estimation honors the keeper’s paused logic
-// inside GetTVV.
+// If the vault is paused, it returns the frozen vault.PausedBalance amount unchanged:
+// that snapshot is already net of OutstandingAumFee and nothing accrues on it while frozen.
 //
 // Returns an sdk.Coin { Denom: vault.UnderlyingAsset, Amount: ... }.
 func (k Keeper) EstimateTotalVaultValue(ctx sdk.Context, vault *types.VaultAccount) (sdk.Coin, error) {
+	if vault.Paused {
+		frozen := vault.PausedBalance.Amount
+		if frozen.IsNil() {
+			frozen = math.ZeroInt()
+		}
+		return sdk.Coin{Denom: vault.UnderlyingAsset, Amount: frozen}, nil
+	}
 	baseAmt, err := k.GetTVV(ctx, *vault)
 	if err != nil {
 		return sdk.Coin{}, fmt.Errorf("failed to get tvv: %w", err)

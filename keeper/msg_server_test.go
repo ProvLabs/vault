@@ -38,7 +38,7 @@ func (s *TestSuite) TestMsgServer_CreateVault() {
 		postCheck: func(msg *types.MsgCreateVaultRequest, postCheckArgs postCheckArgs) {
 			markerAddr := markertypes.MustGetMarkerAddress(postCheckArgs.ShareDenom)
 
-			marker, err := s.simApp.MarkerKeeper.GetMarker(s.ctx, markerAddr)
+			marker, err := s.simApp.MarkerKeeper.GetMarkerWithPerms(s.ctx, markerAddr)
 			s.Require().NoError(err, "failed to get marker for share denom %s", postCheckArgs.ShareDenom)
 
 			s.EqualValues(0, marker.GetSupply().Amount.Int64(), "vault marker supply mismatch for share denom %s", postCheckArgs.ShareDenom)
@@ -704,7 +704,7 @@ func (s *TestSuite) TestMsgServer_SwapIn_Failures() {
 				Assets:       sdk.NewCoin(underlyingDenom, math.NewInt(1_000_000_000_000_000)),
 			},
 			expectedErrSubstrs: []string{
-				"requested supply 1000000000000000000000 exceeds maximum allowed value 100000000000000000000",
+				"would raise total shares to 1000000000000000000000 past marker max supply 100000000000000000000",
 			},
 		},
 	}
@@ -1191,6 +1191,27 @@ func (s *TestSuite) TestMsgServer_UpdateMinSwapInValue() {
 				),
 			},
 		},
+		{
+			name:  "leading zeros are stored in canonical form",
+			setup: setup,
+			msg: types.MsgUpdateMinSwapInValueRequest{
+				Authority:      admin.String(),
+				VaultAddress:   types.GetVaultAddress(share).String(),
+				MinSwapInValue: "000100",
+			},
+			postCheckArgs: postCheckArgs{
+				VaultAddress: types.GetVaultAddress(share),
+				NewValue:     "100",
+				Authority:    admin.String(),
+			},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMinSwapInValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("min_swap_in", "100"),
+					sdk.NewAttribute("vault_address", types.GetVaultAddress(share).String()),
+				),
+			},
+		},
 	}
 
 	testDef.expectedResponse = &types.MsgUpdateMinSwapInValueResponse{}
@@ -1336,6 +1357,27 @@ func (s *TestSuite) TestMsgServer_UpdateMinSwapOutValue() {
 				sdk.NewEvent("provlabs.vault.v1.EventMinSwapOutValueUpdated",
 					sdk.NewAttribute("authority", assetManager.String()),
 					sdk.NewAttribute("min_swap_out", "400"),
+					sdk.NewAttribute("vault_address", types.GetVaultAddress(share).String()),
+				),
+			},
+		},
+		{
+			name:  "leading zeros are stored in canonical form",
+			setup: setup,
+			msg: types.MsgUpdateMinSwapOutValueRequest{
+				Authority:       admin.String(),
+				VaultAddress:    types.GetVaultAddress(share).String(),
+				MinSwapOutValue: "000100",
+			},
+			postCheckArgs: postCheckArgs{
+				VaultAddress: types.GetVaultAddress(share),
+				NewValue:     "100",
+				Authority:    admin.String(),
+			},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMinSwapOutValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("min_swap_out", "100"),
 					sdk.NewAttribute("vault_address", types.GetVaultAddress(share).String()),
 				),
 			},
@@ -1489,6 +1531,27 @@ func (s *TestSuite) TestMsgServer_UpdateMaxSwapInValue() {
 				),
 			},
 		},
+		{
+			name:  "leading zeros are stored in canonical form",
+			setup: setup,
+			msg: types.MsgUpdateMaxSwapInValueRequest{
+				Authority:      admin.String(),
+				VaultAddress:   types.GetVaultAddress(share).String(),
+				MaxSwapInValue: "000100",
+			},
+			postCheckArgs: postCheckArgs{
+				VaultAddress: types.GetVaultAddress(share),
+				NewValue:     "100",
+				Authority:    admin.String(),
+			},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMaxSwapInValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("max_swap_in", "100"),
+					sdk.NewAttribute("vault_address", types.GetVaultAddress(share).String()),
+				),
+			},
+		},
 	}
 
 	testDef.expectedResponse = &types.MsgUpdateMaxSwapInValueResponse{}
@@ -1554,6 +1617,215 @@ func (s *TestSuite) TestMsgServer_UpdateMaxSwapInValue_Failures() {
 				MaxSwapInValue: "-1",
 			},
 			expectedErrSubstrs: []string{"failed to set MaxSwapIn", "must be non-negative"},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			runMsgServerTestCase(s, testDef, tc)
+		})
+	}
+}
+
+func (s *TestSuite) TestMsgServer_UpdateMaxTotalValue() {
+	type postCheckArgs struct {
+		VaultAddress sdk.AccAddress
+		NewValue     string
+	}
+
+	testDef := msgServerTestDef[types.MsgUpdateMaxTotalValueRequest, types.MsgUpdateMaxTotalValueResponse, postCheckArgs]{
+		endpointName: "UpdateMaxTotalValue",
+		endpoint:     keeper.NewMsgServer(s.simApp.VaultKeeper).UpdateMaxTotalValue,
+		postCheck: func(msg *types.MsgUpdateMaxTotalValueRequest, args postCheckArgs) {
+			vault, err := s.k.GetVault(s.ctx, args.VaultAddress)
+			s.Require().NoError(err, "failed to fetch vault after UpdateMaxTotalValue")
+			s.Require().Equal(args.NewValue, vault.MaxTotalValue, "vault MaxTotalValue mismatch: expected %s got %s", args.NewValue, vault.MaxTotalValue)
+		},
+	}
+
+	underlying := "under"
+	share := "vaultshares"
+	admin := s.adminAddr
+	assetManager := s.CreateAndFundAccount(sdk.NewInt64Coin("stake", 1))
+	vaultAddr := types.GetVaultAddress(share)
+
+	setupWithCap := func(initialCap string) func() {
+		return func() {
+			s.CreateAndActivateVault(admin, share, underlying)
+			vault, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "unexpected error fetching vault for setup at address %s", vaultAddr.String())
+			vault.AssetManager = assetManager.String()
+			vault.MaxTotalValue = initialCap
+			s.k.AuthKeeper.SetAccount(s.ctx, vault)
+		}
+	}
+
+	tests := []msgServerTestCase[types.MsgUpdateMaxTotalValueRequest, postCheckArgs]{
+		{
+			name:  "admin sets a cap",
+			setup: setupWithCap(""),
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  vaultAddr.String(),
+				MaxTotalValue: "5000000",
+			},
+			postCheckArgs: postCheckArgs{VaultAddress: vaultAddr, NewValue: "5000000"},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMaxTotalValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("max_total_value", "5000000"),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
+			name:  "asset manager sets a cap",
+			setup: setupWithCap(""),
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     assetManager.String(),
+				VaultAddress:  vaultAddr.String(),
+				MaxTotalValue: "6000000",
+			},
+			postCheckArgs: postCheckArgs{VaultAddress: vaultAddr, NewValue: "6000000"},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMaxTotalValueUpdated",
+					sdk.NewAttribute("authority", assetManager.String()),
+					sdk.NewAttribute("max_total_value", "6000000"),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
+			name:  "admin clears an existing cap",
+			setup: setupWithCap("5000000"),
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  vaultAddr.String(),
+				MaxTotalValue: "",
+			},
+			postCheckArgs: postCheckArgs{VaultAddress: vaultAddr, NewValue: ""},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMaxTotalValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("max_total_value", ""),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
+			name:  "leading zeros are stored in canonical form",
+			setup: setupWithCap(""),
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  vaultAddr.String(),
+				MaxTotalValue: "000100",
+			},
+			postCheckArgs: postCheckArgs{VaultAddress: vaultAddr, NewValue: "100"},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMaxTotalValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("max_total_value", "100"),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
+			name:  "an equivalent non-canonical cap is not a change and emits no event",
+			setup: setupWithCap("100"),
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  vaultAddr.String(),
+				MaxTotalValue: "0100",
+			},
+			postCheckArgs:  postCheckArgs{VaultAddress: vaultAddr, NewValue: "100"},
+			expectedEvents: sdk.Events{},
+		},
+		{
+			name:  "setting the current cap again emits no event",
+			setup: setupWithCap("5000000"),
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  vaultAddr.String(),
+				MaxTotalValue: "5000000",
+			},
+			postCheckArgs:  postCheckArgs{VaultAddress: vaultAddr, NewValue: "5000000"},
+			expectedEvents: sdk.Events{},
+		},
+	}
+
+	testDef.expectedResponse = &types.MsgUpdateMaxTotalValueResponse{}
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			runMsgServerTestCase(s, testDef, tc)
+		})
+	}
+}
+
+func (s *TestSuite) TestMsgServer_UpdateMaxTotalValue_Failures() {
+	testDef := msgServerTestDef[types.MsgUpdateMaxTotalValueRequest, types.MsgUpdateMaxTotalValueResponse, any]{
+		endpointName: "UpdateMaxTotalValue",
+		endpoint:     keeper.NewMsgServer(s.simApp.VaultKeeper).UpdateMaxTotalValue,
+		postCheck:    nil,
+	}
+
+	underlying := "under"
+	share := "vaultshares"
+	admin := s.adminAddr
+	other := s.CreateAndFundAccount(sdk.NewInt64Coin("stake", 1))
+
+	setup := func() {
+		_ = s.CreateAndActivateVault(admin, share, underlying)
+	}
+
+	tests := []msgServerTestCase[types.MsgUpdateMaxTotalValueRequest, any]{
+		{
+			name: "vault not found",
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  types.GetVaultAddress("missing").String(),
+				MaxTotalValue: "100",
+			},
+			expectedErrSubstrs: []string{"vault not found"},
+		},
+		{
+			name:  "unauthorized",
+			setup: setup,
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     other.String(),
+				VaultAddress:  types.GetVaultAddress(share).String(),
+				MaxTotalValue: "100",
+			},
+			expectedErrSubstrs: []string{"unauthorized"},
+		},
+		{
+			name:  "invalid value",
+			setup: setup,
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  types.GetVaultAddress(share).String(),
+				MaxTotalValue: "invalid",
+			},
+			expectedErrSubstrs: []string{"failed to set MaxTotalValue", "invalid max value"},
+		},
+		{
+			name:  "negative value",
+			setup: setup,
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  types.GetVaultAddress(share).String(),
+				MaxTotalValue: "-1",
+			},
+			expectedErrSubstrs: []string{"failed to set MaxTotalValue", "must be non-negative"},
+		},
+		{
+			name:  "zero value",
+			setup: setup,
+			msg: types.MsgUpdateMaxTotalValueRequest{
+				Authority:     admin.String(),
+				VaultAddress:  types.GetVaultAddress(share).String(),
+				MaxTotalValue: "0",
+			},
+			expectedErrSubstrs: []string{"failed to set MaxTotalValue", "cannot be zero"},
 		},
 	}
 
@@ -1634,6 +1906,27 @@ func (s *TestSuite) TestMsgServer_UpdateMaxSwapOutValue() {
 				sdk.NewEvent("provlabs.vault.v1.EventMaxSwapOutValueUpdated",
 					sdk.NewAttribute("authority", assetManager.String()),
 					sdk.NewAttribute("max_swap_out", "4000"),
+					sdk.NewAttribute("vault_address", types.GetVaultAddress(share).String()),
+				),
+			},
+		},
+		{
+			name:  "leading zeros are stored in canonical form",
+			setup: setup,
+			msg: types.MsgUpdateMaxSwapOutValueRequest{
+				Authority:       admin.String(),
+				VaultAddress:    types.GetVaultAddress(share).String(),
+				MaxSwapOutValue: "000100",
+			},
+			postCheckArgs: postCheckArgs{
+				VaultAddress: types.GetVaultAddress(share),
+				NewValue:     "100",
+				Authority:    admin.String(),
+			},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventMaxSwapOutValueUpdated",
+					sdk.NewAttribute("authority", admin.String()),
+					sdk.NewAttribute("max_swap_out", "100"),
 					sdk.NewAttribute("vault_address", types.GetVaultAddress(share).String()),
 				),
 			},
@@ -2097,86 +2390,6 @@ func (s *TestSuite) TestMsgServer_UpdateInterestRate() {
 			},
 		},
 		{
-			name:         "paused: change non-zero rate (enabled → enabled) skips reconcile and keeps period start unchanged",
-			interestRate: "4.06",
-			setup: func() {
-				setup()
-				vaultAcc, err := s.k.GetVault(s.ctx, vaultAddr)
-				s.Require().NoError(err, "failed to get vault %s", vaultAddr)
-				s.Require().NoError(s.k.UpdateInterestRates(s.ctx, vaultAcc, "4.20", "4.20"), "initial interest rate update should succeed")
-				priorStart := currentBlockTime.Unix() - 7777
-				vaultAcc.PeriodStart = priorStart
-				vaultAcc.Paused = true
-				s.Require().NoError(s.k.SetVaultAccount(s.ctx, vaultAcc), "setting vault account should succeed")
-				s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
-			},
-			postCheckArgs: postCheckArgs{
-				VaultAddress:              vaultAddr,
-				ExpectedRate:              "4.06",
-				ExpectInVerificationQueue: false,
-				ExpectedPeriodStart:       currentBlockTime.Unix() - 7777,
-			},
-			expectedEvents: sdk.Events{
-				sdk.NewEvent("provlabs.vault.v1.EventVaultInterestChange",
-					sdk.NewAttribute("current_rate", "4.06"),
-					sdk.NewAttribute("desired_rate", "4.06"),
-					sdk.NewAttribute("vault_address", vaultAddr.String()),
-				),
-			},
-		},
-		{
-			name:         "paused: enable from zero (disabled → enabled) enqueues verification, no reconcile",
-			interestRate: "1.25",
-			setup: func() {
-				setup()
-				vaultAcc, err := s.k.GetVault(s.ctx, vaultAddr)
-				s.Require().NoError(err, "failed to get vault %s", vaultAddr)
-				s.Require().NoError(s.k.UpdateInterestRates(s.ctx, vaultAcc, "0.0", "0.0"), "initial interest rate update should succeed")
-				vaultAcc.Paused = true
-				s.Require().NoError(s.k.SetVaultAccount(s.ctx, vaultAcc), "setting vault account should succeed")
-				s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
-			},
-			postCheckArgs: postCheckArgs{
-				VaultAddress:              vaultAddr,
-				ExpectedRate:              "1.25",
-				ExpectInVerificationQueue: true,
-			},
-			expectedEvents: sdk.Events{
-				sdk.NewEvent("provlabs.vault.v1.EventVaultInterestChange",
-					sdk.NewAttribute("current_rate", "1.25"),
-					sdk.NewAttribute("desired_rate", "1.25"),
-					sdk.NewAttribute("vault_address", vaultAddr.String()),
-				),
-			},
-		},
-		{
-			name:         "paused: disable interest (enabled → disabled) clears period fields and removes verification",
-			interestRate: "0.0",
-			setup: func() {
-				setup()
-				vaultAcc, err := s.k.GetVault(s.ctx, vaultAddr)
-				s.Require().NoError(err, "failed to get vault %s", vaultAddr)
-				s.Require().NoError(s.k.UpdateInterestRates(s.ctx, vaultAcc, "2.50", "2.50"), "initial interest rate update should succeed")
-				vaultAcc.PeriodStart = currentBlockTime.Unix() - 5000
-				vaultAcc.PeriodTimeout = currentBlockTime.Unix() + 3600
-				vaultAcc.Paused = true
-				s.Require().NoError(s.k.SetVaultAccount(s.ctx, vaultAcc), "setting vault account should succeed")
-				s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
-			},
-			postCheckArgs: postCheckArgs{
-				VaultAddress:              vaultAddr,
-				ExpectedRate:              types.ZeroInterestRate,
-				ExpectInVerificationQueue: false,
-			},
-			expectedEvents: sdk.Events{
-				sdk.NewEvent("provlabs.vault.v1.EventVaultInterestChange",
-					sdk.NewAttribute("current_rate", "0.0"),
-					sdk.NewAttribute("desired_rate", "0.0"),
-					sdk.NewAttribute("vault_address", vaultAddr.String()),
-				),
-			},
-		},
-		{
 			name:         "asset manager can update non-zero rate",
 			interestRate: "0.75",
 			authority:    assetMgr.String(),
@@ -2224,6 +2437,162 @@ func (s *TestSuite) TestMsgServer_UpdateInterestRate() {
 
 			testDef.expectedResponse = &types.MsgUpdateInterestRateResponse{}
 			runMsgServerTestCase(s, testDef, tc)
+		})
+	}
+}
+
+func (s *TestSuite) TestMsgServer_UpdateInterestRate_PausedVaultDefersRateToUnpause() {
+	const (
+		underlyingDenom  = "underlying"
+		shareDenom       = "vaultshares"
+		principalFunding = int64(1_000_000)
+		pausedDuration   = 30 * 24 * time.Hour
+	)
+	vaultAddr := types.GetVaultAddress(shareDenom)
+	assetManager := sdk.AccAddress("assetManagerAddr___________")
+	msgServer := keeper.NewMsgServer(s.simApp.VaultKeeper)
+
+	tests := []struct {
+		name                  string
+		rateBeforePause       string
+		forcePause            bool
+		activeRateWhilePaused string
+		outstandingAumFee     int64
+		rateAuthority         sdk.AccAddress
+		newRate               string
+		expectedDesiredRate   string
+	}{
+		{
+			name:                "outstanding AUM fee, rate raised from zero while paused",
+			rateBeforePause:     types.ZeroInterestRate,
+			outstandingAumFee:   400,
+			newRate:             "0.25",
+			expectedDesiredRate: "0.25",
+		},
+		{
+			name:                "no outstanding fee, non-zero rate changed while paused",
+			rateBeforePause:     "0.05",
+			outstandingAumFee:   0,
+			newRate:             "-0.10",
+			expectedDesiredRate: "-0.10",
+		},
+		{
+			name:                "outstanding AUM fee, non-zero rate cleared to zero while paused",
+			rateBeforePause:     "0.05",
+			outstandingAumFee:   400,
+			newRate:             "0",
+			expectedDesiredRate: types.ZeroInterestRate,
+		},
+		{
+			name:                "forced pause, rate raised from zero while paused",
+			rateBeforePause:     types.ZeroInterestRate,
+			forcePause:          true,
+			newRate:             "0.25",
+			expectedDesiredRate: "0.25",
+		},
+		{
+			name:                "asset manager changes the rate while paused",
+			rateBeforePause:     "0.05",
+			rateAuthority:       assetManager,
+			newRate:             "0.10",
+			expectedDesiredRate: "0.10",
+		},
+		{
+			name:                  "current rate left active on a paused vault is zeroed by a rate change",
+			rateBeforePause:       "0.05",
+			activeRateWhilePaused: "0.05",
+			newRate:               "0.10",
+			expectedDesiredRate:   "0.10",
+		},
+		{
+			name:                  "current rate left active on a paused vault is zeroed by clearing the rate",
+			rateBeforePause:       "0.05",
+			activeRateWhilePaused: "0.05",
+			newRate:               "0",
+			expectedDesiredRate:   types.ZeroInterestRate,
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			origCtx := s.ctx
+			defer func() { s.ctx = origCtx }()
+			s.ctx, _ = s.ctx.CacheContext()
+
+			vault := s.setupBaseVault(underlyingDenom, shareDenom)
+			s.fundPrincipal(vault, sdk.NewInt64Coin(underlyingDenom, principalFunding))
+
+			_, err := msgServer.UpdateInterestRate(s.ctx, &types.MsgUpdateInterestRateRequest{
+				Authority:    s.adminAddr.String(),
+				VaultAddress: vaultAddr.String(),
+				NewRate:      tc.rateBeforePause,
+			})
+			s.Require().NoError(err, "setting rate %s on the live vault should succeed", tc.rateBeforePause)
+
+			_, err = msgServer.PauseVault(s.ctx, &types.MsgPauseVaultRequest{
+				Authority:    s.adminAddr.String(),
+				VaultAddress: vaultAddr.String(),
+				Reason:       "maintenance",
+				Force:        tc.forcePause,
+			})
+			s.Require().NoError(err, "pausing the vault should succeed with force=%t", tc.forcePause)
+
+			pausedVault, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get vault %s after pausing", vaultAddr)
+			frozenBalance := pausedVault.PausedBalance
+			s.Require().Equal(sdk.NewInt64Coin(underlyingDenom, principalFunding), frozenBalance, "paused balance should snapshot the funded principal")
+			pausedVault.OutstandingAumFee = sdk.NewInt64Coin(underlyingDenom, tc.outstandingAumFee)
+			pausedVault.AssetManager = assetManager.String()
+			if tc.activeRateWhilePaused != "" {
+				pausedVault.CurrentInterestRate = tc.activeRateWhilePaused
+				pausedVault.DesiredInterestRate = tc.activeRateWhilePaused
+				pausedVault.PeriodStart = s.ctx.BlockTime().Add(-time.Hour).Unix()
+				s.Require().NoError(s.k.PayoutVerificationSet.Set(s.ctx, vaultAddr), "should stage payout verification membership on the paused vault")
+			}
+			s.Require().NoError(s.k.SetVaultAccount(s.ctx, pausedVault), "should persist staged paused vault with outstanding AUM fee %d and active rate %q", tc.outstandingAumFee, tc.activeRateWhilePaused)
+
+			rateAuthority := s.adminAddr
+			if tc.rateAuthority != nil {
+				rateAuthority = tc.rateAuthority
+			}
+
+			s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
+			_, err = msgServer.UpdateInterestRate(s.ctx, &types.MsgUpdateInterestRateRequest{
+				Authority:    rateAuthority.String(),
+				VaultAddress: vaultAddr.String(),
+				NewRate:      tc.newRate,
+			})
+			s.Require().NoError(err, "updating the rate to %s on the paused vault as %s should succeed", tc.newRate, rateAuthority)
+			s.requireTypedEventEmitted(types.NewEventVaultInterestChange(vaultAddr.String(), types.ZeroInterestRate, tc.expectedDesiredRate))
+
+			updatedVault, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get vault %s after the paused rate update", vaultAddr)
+			s.Assert().Equal(tc.expectedDesiredRate, updatedVault.DesiredInterestRate, "paused rate update should set the desired rate")
+			s.Assert().Equal(types.ZeroInterestRate, updatedVault.CurrentInterestRate, "paused rate update should leave the current rate at zero")
+			s.Assert().Zero(updatedVault.PeriodStart, "paused rate update should not start an interest period")
+			s.Assert().Zero(updatedVault.PeriodTimeout, "paused rate update should not set a payout timeout")
+			s.assertInPayoutVerificationQueue(vaultAddr, false)
+			s.assertInPayoutTimeoutQueue(vaultAddr, false)
+
+			unpauseTime := s.ctx.BlockTime().Add(pausedDuration)
+			s.ctx = s.ctx.WithBlockTime(unpauseTime)
+
+			estimatedValue, err := s.k.EstimateTotalVaultValue(s.ctx, updatedVault)
+			s.Require().NoError(err, "estimating the paused vault's value should succeed")
+			s.Assert().Equal(frozenBalance, estimatedValue, "paused estimate should stay at the frozen balance after %s with outstanding fee %d", pausedDuration, tc.outstandingAumFee)
+
+			_, err = msgServer.UnpauseVault(s.ctx, &types.MsgUnpauseVaultRequest{
+				Authority:    s.adminAddr.String(),
+				VaultAddress: vaultAddr.String(),
+			})
+			s.Require().NoError(err, "unpausing the vault should succeed")
+
+			resumedVault, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get vault %s after unpausing", vaultAddr)
+			s.Assert().Equal(tc.expectedDesiredRate, resumedVault.CurrentInterestRate, "unpause should activate the rate set while paused")
+			s.Assert().Equal(tc.expectedDesiredRate, resumedVault.DesiredInterestRate, "unpause should keep the desired rate set while paused")
+			s.Assert().Equal(unpauseTime.Unix(), resumedVault.PeriodStart, "interest period should start at the unpause time")
+			s.assertInPayoutVerificationQueue(vaultAddr, true)
 		})
 	}
 }
@@ -2458,6 +2827,25 @@ func (s *TestSuite) TestMsgServer_UpdateMinInterestRate_Failures() {
 			expectedErrSubstrs: []string{"minimum interest rate", "greater than", "maximum"},
 		},
 		{
+			name: "min above the rate in force is rejected so tightening cannot strand an out-of-range rate",
+			setup: func() {
+				setup()
+				_, err := keeper.NewMsgServer(s.simApp.VaultKeeper).UpdateInterestRate(s.ctx, &types.MsgUpdateInterestRateRequest{
+					Authority:    admin.String(),
+					VaultAddress: vaultAddr.String(),
+					NewRate:      "0.10",
+				})
+				s.Require().NoError(err, "setting the vault interest rate to 0.10 should succeed")
+				s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
+			},
+			msg: types.MsgUpdateMinInterestRateRequest{
+				Admin:        admin.String(),
+				VaultAddress: vaultAddr.String(),
+				MinRate:      "0.20",
+			},
+			expectedErrSubstrs: []string{"desired interest rate 0.100000000000000000 is less than minimum interest rate 0.200000000000000000"},
+		},
+		{
 			name:  "min below negative absolute ceiling is rejected",
 			setup: setup,
 			msg: types.MsgUpdateMinInterestRateRequest{
@@ -2648,6 +3036,25 @@ func (s *TestSuite) TestMsgServer_UpdateMaxInterestRate_Failures() {
 				"cannot be greater than",
 				"maximum interest rate",
 			},
+		},
+		{
+			name: "max below the rate in force is rejected so tightening cannot strand an out-of-range rate",
+			setup: func() {
+				baseSetup()
+				_, err := keeper.NewMsgServer(s.simApp.VaultKeeper).UpdateInterestRate(s.ctx, &types.MsgUpdateInterestRateRequest{
+					Authority:    admin.String(),
+					VaultAddress: vaultAddr.String(),
+					NewRate:      "0.10",
+				})
+				s.Require().NoError(err, "setting the vault interest rate to 0.10 should succeed")
+				s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
+			},
+			msg: types.MsgUpdateMaxInterestRateRequest{
+				Admin:        admin.String(),
+				VaultAddress: vaultAddr.String(),
+				MaxRate:      "0.05",
+			},
+			expectedErrSubstrs: []string{"desired interest rate 0.100000000000000000 is greater than maximum interest rate 0.050000000000000000"},
 		},
 		{
 			name:  "max above absolute ceiling is rejected",
@@ -4061,15 +4468,9 @@ func (s *TestSuite) TestMsgServer_WithdrawPrincipalFunds_Failures() {
 		})
 		s.Require().NoError(err, "failed to create vault for send-fails case")
 
-		m, err := s.simApp.MarkerKeeper.GetMarkerByDenom(s.ctx, share)
-		s.Require().NoError(err, "failed to get share marker to grant withdraw")
-		mk := m.(*markertypes.MarkerAccount)
 		// admin is granted Withdraw on the VAULT'S share marker, but still lacks permission on the receipt underlying marker.
-		mk.AccessControl = append(mk.AccessControl, markertypes.AccessGrant{
-			Address:     admin.String(),
-			Permissions: []markertypes.Access{markertypes.Access_Withdraw},
-		})
-		s.simApp.MarkerKeeper.SetMarker(s.ctx, mk)
+		s.Require().NoError(s.simApp.MarkerKeeper.SetAccess(s.ctx, shareMarkerAddr, admin, markertypes.AccessList{markertypes.Access_Withdraw}),
+			"failed to grant admin withdraw access on share marker %s", share)
 
 		err = FundAccount(markertypes.WithBypass(s.ctx), s.simApp, shareMarkerAddr, sdk.NewCoins(amountReceipt))
 		s.Require().NoError(err, "failed to fund share marker account with receipt token for send-fails case")
@@ -6029,6 +6430,72 @@ func (s *TestSuite) TestMsgServer_UpdateVaultAUMFeeBips() {
 			},
 			expectedErrSubstrs: []string{"invalid AUM fee bips"},
 		},
+		{
+			name:  "happy path - bips equal to max_aum_fee_bips is accepted",
+			setup: setup,
+			msg: types.MsgUpdateVaultAUMFeeBipsRequest{
+				Authority:    techFeeAddr.String(),
+				VaultAddress: vaultAddr.String(),
+				AumFeeBips:   types.DefaultMaxAumFeeBips,
+			},
+			postCheckArgs: postCheckArgs{
+				VaultAddress:    vaultAddr,
+				ExpectedEnabled: types.DefaultMaxAumFeeBips,
+			},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventVaultAUMFeeBipsUpdated",
+					sdk.NewAttribute("aum_fee_bips", "100"),
+					sdk.NewAttribute("authority", techFeeAddr.String()),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
+			name:  "failure - bips above max_aum_fee_bips is rejected",
+			setup: setup,
+			msg: types.MsgUpdateVaultAUMFeeBipsRequest{
+				Authority:    techFeeAddr.String(),
+				VaultAddress: vaultAddr.String(),
+				AumFeeBips:   types.DefaultMaxAumFeeBips + 1,
+			},
+			expectedErrSubstrs: []string{"invalid AUM fee bips: 101 exceeds max_aum_fee_bips 100"},
+		},
+		{
+			name: "happy path - vault grandfathered above the cap can be lowered under it",
+			setup: func() {
+				setup()
+				s.setVaultAumFeeBips(vaultAddr, 500)
+			},
+			msg: types.MsgUpdateVaultAUMFeeBipsRequest{
+				Authority:    techFeeAddr.String(),
+				VaultAddress: vaultAddr.String(),
+				AumFeeBips:   50,
+			},
+			postCheckArgs: postCheckArgs{
+				VaultAddress:    vaultAddr,
+				ExpectedEnabled: 50,
+			},
+			expectedEvents: sdk.Events{
+				sdk.NewEvent("provlabs.vault.v1.EventVaultAUMFeeBipsUpdated",
+					sdk.NewAttribute("aum_fee_bips", "50"),
+					sdk.NewAttribute("authority", techFeeAddr.String()),
+					sdk.NewAttribute("vault_address", vaultAddr.String()),
+				),
+			},
+		},
+		{
+			name: "failure - vault grandfathered above the cap cannot be raised further",
+			setup: func() {
+				setup()
+				s.setVaultAumFeeBips(vaultAddr, 500)
+			},
+			msg: types.MsgUpdateVaultAUMFeeBipsRequest{
+				Authority:    techFeeAddr.String(),
+				VaultAddress: vaultAddr.String(),
+				AumFeeBips:   600,
+			},
+			expectedErrSubstrs: []string{"invalid AUM fee bips: 600 exceeds max_aum_fee_bips 100"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -6917,6 +7384,136 @@ func (s *TestSuite) TestMsgServer_RepriceVault_ContinuationAcrossBatches() {
 		s.Require().NoError(storeErr, "the NAV entry for %s should be readable after the continuation", denom)
 		s.Assert().Equal(expectedPrice, stored.Price.Amount.Int64(), "stored NAV price for %s after the continuation", denom)
 	}
+}
+
+func (s *TestSuite) TestMsgServer_ResumeRepublishesShareNav() {
+	underlying := "under"
+	share := "vaultshares"
+	heldDenom := "rwa"
+	vaultAddr := types.GetVaultAddress(share)
+	navAuthority := sdk.AccAddress("navAuthorityAddr____")
+	stalePrice := sdk.NewInt64Coin(underlying, 1)
+
+	const (
+		seedPrice     = 2
+		restatedPrice = 4
+		heldAmount    = 1_000
+		shareSupply   = 1_000_000
+		staleVolume   = uint64(1)
+	)
+
+	tests := []struct {
+		name            string
+		resumeOnReprice bool
+		unpauseAfter    bool
+		expectRefreshed bool
+	}{
+		{
+			name:            "RepriceVault with resume publishes the restated share value in the same block",
+			resumeOnReprice: true,
+			expectRefreshed: true,
+		},
+		{
+			name:            "UnpauseVault after a paused reprice publishes the restated share value in the same block",
+			unpauseAfter:    true,
+			expectRefreshed: true,
+		},
+		{
+			name:            "RepriceVault without resume leaves the mirror alone while the vault stays paused",
+			expectRefreshed: false,
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			msgServer := keeper.NewMsgServer(s.simApp.VaultKeeper)
+
+			vault := s.setupHeldNAVVault(underlying, share, heldDenom, sdk.NewInt64Coin(underlying, seedPrice), 1, heldAmount)
+			shares := sdk.NewInt64Coin(share, shareSupply)
+			s.Require().NoError(s.k.MarkerKeeper.MintCoin(s.ctx, vault.GetAddress(), shares), "minting %s should succeed for vault %s", shares, vaultAddr)
+			vault.TotalShares = shares
+			s.Require().NoError(s.k.SetVaultAccount(s.ctx, vault), "persisting the share supply on vault %s should succeed", vaultAddr)
+			s.setVaultAumFeeBips(vaultAddr, 0)
+			s.setNAVAuthority(vaultAddr, navAuthority.String())
+			s.seedShareNav(vault, stalePrice, staleVolume)
+
+			staged, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get staged vault %s", vaultAddr)
+			s.Require().Equal(types.ZeroInterestRate, staged.CurrentInterestRate, "the staged vault must accrue no interest so no reconcile can refresh the mirror")
+			s.Require().Zero(staged.AumFeeBips, "the staged vault must charge no AUM fee so no reconcile can refresh the mirror")
+
+			_, err = msgServer.PauseVault(s.ctx, &types.MsgPauseVaultRequest{
+				Authority:    navAuthority.String(),
+				VaultAddress: vaultAddr.String(),
+				Reason:       "repricing",
+			})
+			s.Require().NoError(err, "the NAV authority should be able to open its own pause window")
+
+			_, err = msgServer.RepriceVault(s.ctx, &types.MsgRepriceVaultRequest{
+				Signer:       navAuthority.String(),
+				VaultAddress: vaultAddr.String(),
+				Navs: []types.NAVUpdate{
+					{Denom: heldDenom, Price: sdk.NewInt64Coin(underlying, restatedPrice), Volume: sdkmath.NewInt(1), Source: "oracle"},
+				},
+				Resume: tc.resumeOnReprice,
+			})
+			s.Require().NoError(err, "RepriceVault should restate %s with resume=%t", heldDenom, tc.resumeOnReprice)
+
+			if tc.unpauseAfter {
+				_, err = msgServer.UnpauseVault(s.ctx, &types.MsgUnpauseVaultRequest{
+					Authority:    s.adminAddr.String(),
+					VaultAddress: vaultAddr.String(),
+				})
+				s.Require().NoError(err, "the admin should be able to unpause vault %s after the reprice", vaultAddr)
+			}
+
+			after, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get vault %s after the reprice", vaultAddr)
+			s.Require().Equal(tc.expectRefreshed, !after.Paused, "vault live state after the reprice")
+
+			if !tc.expectRefreshed {
+				stored := s.requireShareNav(after)
+				s.Assert().Equal(stalePrice.String(), stored.Price.String(), "a paused vault still values at its frozen snapshot, so the mirror must not be republished")
+				s.Assert().Equal(staleVolume, stored.Volume, "a paused vault must not republish the mirror volume")
+				return
+			}
+
+			netTVV, err := s.k.GetNetTVV(s.ctx, *after)
+			s.Require().NoError(err, "should compute net TVV for resumed vault %s", vaultAddr)
+			s.Require().Equal(int64(heldAmount*restatedPrice), netTVV.Int64(), "resumed net TVV should value the held asset at the restated price")
+			s.assertShareNavMirrorsNetTVV(after)
+		})
+	}
+}
+
+func (s *TestSuite) TestMsgServer_UnpauseVault_ShareNavPublishFailureDoesNotBlockResume() {
+	underlying := "under"
+	share := "vaultshares"
+	vaultAddr := types.GetVaultAddress(share)
+	msgServer := keeper.NewMsgServer(s.simApp.VaultKeeper)
+
+	vault := s.setupBaseVault(underlying, share)
+	_, err := msgServer.PauseVault(s.ctx, &types.MsgPauseVaultRequest{
+		Authority:    s.adminAddr.String(),
+		VaultAddress: vaultAddr.String(),
+		Reason:       "maintenance",
+	})
+	s.Require().NoError(err, "pause should not error")
+
+	shareMarker := s.simApp.AccountKeeper.GetAccount(s.ctx, vault.PrincipalMarkerAddress())
+	s.Require().NotNil(shareMarker, "the share marker account should exist before it is removed")
+	s.simApp.AccountKeeper.RemoveAccount(s.ctx, shareMarker)
+
+	_, err = msgServer.UnpauseVault(s.ctx, &types.MsgUnpauseVaultRequest{
+		Authority:    s.adminAddr.String(),
+		VaultAddress: vaultAddr.String(),
+	})
+	s.Require().NoError(err, "a share NAV publication failure must be logged, not returned, so the vault still resumes")
+
+	resumed, err := s.k.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "should get vault %s after unpausing", vaultAddr)
+	s.Assert().False(resumed.Paused, "the vault should be live even though its share NAV could not be published")
 }
 
 func (s *TestSuite) TestMsgServer_RepriceVault_Failures() {

@@ -142,9 +142,9 @@ func TestMsgCreateVaultRequest_ValidateBasic(t *testing.T) {
 				Admin:           admin,
 				ShareDenom:      "vaultshare",
 				UnderlyingAsset: "uusd",
-				PaymentDenom:    "ylds",
+				PaymentDenom:    "uylds.fcc",
 			},
-			expectedErr: fmt.Errorf("payment denom is deprecated: vaults are single-denom, so payment denom (%q) must be empty or equal underlying asset (%q)", "ylds", "uusd"),
+			expectedErr: fmt.Errorf("payment denom is deprecated: vaults are single-denom, so payment denom (%q) must be empty or equal underlying asset (%q)", "uylds.fcc", "uusd"),
 		},
 		{
 			name: "swap out delay over two years (not allowed)",
@@ -166,7 +166,7 @@ func TestMsgCreateVaultRequest_ValidateBasic(t *testing.T) {
 				UnderlyingAsset: "uusd",
 				MinSwapInValue:  "abc",
 			},
-			expectedErr: fmt.Errorf("invalid swap-in limits: invalid min value: abc"),
+			expectedErr: fmt.Errorf("invalid swap-in limits: invalid min value: must be a valid integer"),
 		},
 		{
 			name: "negative min swap in",
@@ -1873,6 +1873,84 @@ func TestMsgUpdateSwapLimits_ValidateBasic(t *testing.T) {
 					MaxSwapInValue: "0",
 				},
 				expectedErr: "invalid swap-in limits: max value cannot be zero",
+			},
+		}
+		runTests(t, tests)
+	})
+
+	t.Run("UpdateMaxTotalValue", func(t *testing.T) {
+		tests := []testCase{
+			{
+				name: "valid",
+				msg: &types.MsgUpdateMaxTotalValueRequest{
+					Authority:     authority,
+					VaultAddress:  vault,
+					MaxTotalValue: "1000000",
+				},
+				expectedErr: "",
+			},
+			{
+				name: "empty value clears the cap",
+				msg: &types.MsgUpdateMaxTotalValueRequest{
+					Authority:     authority,
+					VaultAddress:  vault,
+					MaxTotalValue: "",
+				},
+				expectedErr: "",
+			},
+			{
+				name: "invalid authority",
+				msg: &types.MsgUpdateMaxTotalValueRequest{
+					Authority:     "bad",
+					VaultAddress:  vault,
+					MaxTotalValue: "1000",
+				},
+				expectedErr: "invalid authority address",
+			},
+			{
+				name: "invalid vault address",
+				msg: &types.MsgUpdateMaxTotalValueRequest{
+					Authority:     authority,
+					VaultAddress:  "bad",
+					MaxTotalValue: "1000",
+				},
+				expectedErr: "invalid vault address",
+			},
+			{
+				name: "invalid value (not int)",
+				msg: &types.MsgUpdateMaxTotalValueRequest{
+					Authority:     authority,
+					VaultAddress:  vault,
+					MaxTotalValue: "abc",
+				},
+				expectedErr: "invalid max total value: invalid max value",
+			},
+			{
+				name: "non-decimal literal",
+				msg: &types.MsgUpdateMaxTotalValueRequest{
+					Authority:     authority,
+					VaultAddress:  vault,
+					MaxTotalValue: "0x10",
+				},
+				expectedErr: "invalid max total value: invalid max value",
+			},
+			{
+				name: "negative value",
+				msg: &types.MsgUpdateMaxTotalValueRequest{
+					Authority:     authority,
+					VaultAddress:  vault,
+					MaxTotalValue: "-10",
+				},
+				expectedErr: "invalid max total value: max value must be non-negative",
+			},
+			{
+				name: "zero value (invalid)",
+				msg: &types.MsgUpdateMaxTotalValueRequest{
+					Authority:     authority,
+					VaultAddress:  vault,
+					MaxTotalValue: "0",
+				},
+				expectedErr: "invalid max total value: max value cannot be zero",
 			},
 		}
 		runTests(t, tests)

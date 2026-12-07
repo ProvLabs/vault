@@ -11,7 +11,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"cosmossdk.io/collections"
-	"cosmossdk.io/math"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/query"
@@ -188,12 +187,9 @@ func (k queryServer) EstimateSwapOut(goCtx context.Context, req *types.QueryEsti
 		return nil, status.Errorf(codes.InvalidArgument, "invalid vault_address: %v", err)
 	}
 
-	if lenErr := types.ValidateIntStringLength("shares amount", req.Shares); lenErr != nil {
-		return nil, status.Error(codes.InvalidArgument, lenErr.Error())
-	}
-	shares, ok := math.NewIntFromString(req.Shares)
-	if !ok {
-		return nil, status.Error(codes.InvalidArgument, "invalid shares amount: must be a valid integer")
+	shares, err := types.ParseIntString("shares amount", req.Shares)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if shares.IsNegative() {
 		return nil, status.Error(codes.InvalidArgument, "invalid shares amount: must not be negative")

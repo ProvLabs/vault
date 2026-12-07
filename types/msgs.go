@@ -31,7 +31,7 @@ const MaxRepriceBatchSize = 1_000
 
 // MaxVaultNAVEntries bounds how many denoms a single vault may price. No metered path walks the
 // table, so the cap is not a gas bound: it sizes the un-metered walks that remain — genesis
-// import, the v2→v3 migration and the total-value invariant. A full table exceeds
+// import and the total-value invariant. A full table exceeds
 // MaxRepriceBatchSize, so restating one spans two batches. See spec/02_state.md.
 const MaxVaultNAVEntries = 2_000
 
@@ -82,6 +82,7 @@ var AllRequestMsgs = []sdk.Msg{
 	(*MsgUpdateMinSwapOutValueRequest)(nil),
 	(*MsgUpdateMaxSwapInValueRequest)(nil),
 	(*MsgUpdateMaxSwapOutValueRequest)(nil),
+	(*MsgUpdateMaxTotalValueRequest)(nil),
 	(*MsgUpdateVaultNAVRequest)(nil),
 	(*MsgRepriceVaultRequest)(nil),
 	(*MsgRemoveVaultNAVRequest)(nil),
@@ -517,8 +518,8 @@ func (m MsgUpdateVaultAUMFeeBipsRequest) ValidateBasic() error {
 	if _, err := sdk.AccAddressFromBech32(m.VaultAddress); err != nil {
 		return fmt.Errorf("invalid vault address: %q: %w", m.VaultAddress, err)
 	}
-	if m.AumFeeBips > 10_000 {
-		return fmt.Errorf("invalid AUM fee bips: %d (max 10000)", m.AumFeeBips)
+	if m.AumFeeBips > AbsoluteMaxAumFeeBips {
+		return fmt.Errorf("invalid AUM fee bips: %d (max %d)", m.AumFeeBips, AbsoluteMaxAumFeeBips)
 	}
 	return nil
 }
@@ -575,6 +576,20 @@ func (m MsgUpdateMaxSwapOutValueRequest) ValidateBasic() error {
 	}
 	if err := ValidateSwapLimits("", m.MaxSwapOutValue); err != nil {
 		return fmt.Errorf("invalid swap-out limits: %w", err)
+	}
+	return nil
+}
+
+// ValidateBasic performs stateless validation on MsgUpdateMaxTotalValueRequest.
+func (m MsgUpdateMaxTotalValueRequest) ValidateBasic() error {
+	if _, err := sdk.AccAddressFromBech32(m.Authority); err != nil {
+		return fmt.Errorf("invalid authority address: %q: %w", m.Authority, err)
+	}
+	if _, err := sdk.AccAddressFromBech32(m.VaultAddress); err != nil {
+		return fmt.Errorf("invalid vault address: %q: %w", m.VaultAddress, err)
+	}
+	if err := ValidateSwapLimits("", m.MaxTotalValue); err != nil {
+		return fmt.Errorf("invalid max total value: %w", err)
 	}
 	return nil
 }

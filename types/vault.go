@@ -2,7 +2,6 @@ package types
 
 import (
 	fmt "fmt"
-	"math"
 	"strings"
 
 	gproto "google.golang.org/protobuf/proto"
@@ -10,6 +9,7 @@ import (
 
 	sdkmath "cosmossdk.io/math"
 
+	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	proto "github.com/cosmos/gogoproto/proto"
@@ -113,6 +113,7 @@ type VaultAccountI interface {
 //   - maxSwapInValue / maxSwapOutValue: maximum allowed amount of underlying asset for swaps.
 //     An empty string "" indicates no maximum limit. A value of "0" is invalid and rejected
 //     by validation (administrators should use Toggle messages to disable operations instead).
+//   - MaxTotalValue starts empty (no cap) and is set via MsgUpdateMaxTotalValueRequest.
 //
 // All swap limit values are represented as integer strings (cosmos.IntString).
 func NewVaultAccount(baseAcc *authtypes.BaseAccount, admin, shareDenom, underlyingAsset string, withdrawalDelay uint64, aumFeeBips uint32, minSwapInValue, minSwapOutValue, maxSwapInValue, maxSwapOutValue string) *VaultAccount {
@@ -133,11 +134,14 @@ func NewVaultAccount(baseAcc *authtypes.BaseAccount, admin, shareDenom, underlyi
 		BridgeEnabled:          false,
 		BridgeAddress:          "",
 		OutstandingAumFee:      sdk.NewCoin(underlyingAsset, sdkmath.ZeroInt()),
+		InterestRemainder:      sdkmath.LegacyZeroDec().String(),
+		FeeRemainder:           sdkmath.LegacyZeroDec().String(),
 		AumFeeBips:             aumFeeBips,
 		MinSwapInValue:         minSwapInValue,
 		MinSwapOutValue:        minSwapOutValue,
 		MaxSwapInValue:         maxSwapInValue,
 		MaxSwapOutValue:        maxSwapOutValue,
+		MaxTotalValue:          "",
 	}
 }
 
@@ -146,19 +150,34 @@ func (v VaultAccount) Clone() *VaultAccount {
 	return protoadapt.MessageV1Of(gproto.Clone(protoadapt.MessageV2Of(&v))).(*VaultAccount)
 }
 
+// GetPubKey always returns nil because no key can sign for a vault account.
+func (v VaultAccount) GetPubKey() cryptotypes.PubKey {
+	return nil
+}
+
+// SetPubKey always fails so the ante handler cannot bind a key to a vault address.
+//
+// A vault address is a truncated hash of the share denom, so a key whose address collides with it
+// must not be able to sign for the vault.
+func (v *VaultAccount) SetPubKey(_ cryptotypes.PubKey) error {
+	return fmt.Errorf("not supported for vault accounts")
+}
+
+// SetSequence always fails because a vault account never signs transactions.
+func (v *VaultAccount) SetSequence(_ uint64) error {
+	return fmt.Errorf("not supported for vault accounts")
+}
+
 // ValidateSwapLimits ensures that the provided min and max swap values are valid
 // integers, non-negative, and consistent (min <= max).
 // An empty string represents no limit. For maximums, "0" blocks all operations.
 func ValidateSwapLimits(minStr, maxStr string) error {
 	var minVal sdkmath.Int
 	if minStr != "" {
-		if err := ValidateIntStringLength("min value", minStr); err != nil {
+		var err error
+		minVal, err = ParseIntString("min value", minStr)
+		if err != nil {
 			return err
-		}
-		var ok bool
-		minVal, ok = sdkmath.NewIntFromString(minStr)
-		if !ok {
-			return fmt.Errorf("invalid min value: %s", minStr)
 		}
 		if minVal.IsNegative() {
 			return fmt.Errorf("min value must be non-negative: %s", minStr)
@@ -168,12 +187,9 @@ func ValidateSwapLimits(minStr, maxStr string) error {
 	}
 
 	if maxStr != "" {
-		if err := ValidateIntStringLength("max value", maxStr); err != nil {
+		maxVal, err := ParseIntString("max value", maxStr)
+		if err != nil {
 			return err
-		}
-		maxVal, ok := sdkmath.NewIntFromString(maxStr)
-		if !ok {
-			return fmt.Errorf("invalid max value: %s", maxStr)
 		}
 		if maxVal.IsNegative() {
 			return fmt.Errorf("max value must be non-negative: %s", maxStr)
@@ -301,17 +317,17 @@ func (v VaultAccount) Validate() error {
 	if v.PeriodStart < 0 {
 		return fmt.Errorf("period start cannot be negative: %d", v.PeriodStart)
 	}
-	if v.PeriodTimeout < 0 && v.PeriodTimeout != math.MinInt64 {
+	if v.PeriodTimeout < 0 {
 		return fmt.Errorf("period timeout cannot be negative: %d", v.PeriodTimeout)
 	}
 
 	if v.FeePeriodStart < 0 {
 		return fmt.Errorf("fee period start cannot be negative: %d", v.FeePeriodStart)
 	}
-	if v.FeePeriodTimeout < 0 && v.FeePeriodTimeout != math.MinInt64 {
+	if v.FeePeriodTimeout < 0 {
 		return fmt.Errorf("fee period timeout cannot be negative: %d", v.FeePeriodTimeout)
 	}
-	if v.AumFeeBips > 10_000 {
+	if v.AumFeeBips > AbsoluteMaxAumFeeBips {
 		return fmt.Errorf("AUM fee bips cannot exceed 10,000: %d", v.AumFeeBips)
 	}
 
@@ -329,6 +345,25 @@ func (v VaultAccount) Validate() error {
 		return fmt.Errorf("outstanding AUM fee denom %s does not match underlying asset %s", v.OutstandingAumFee.Denom, v.UnderlyingAsset)
 	}
 
+	interestRemainder, interestRemErr := v.InterestRemainderDec()
+	if interestRemErr != nil {
+		return fmt.Errorf("invalid interest remainder: %w", interestRemErr)
+	}
+	if !interestRemainder.Abs().LT(sdkmath.LegacyOneDec()) {
+		return fmt.Errorf("interest remainder magnitude must be less than one whole unit: %s", v.InterestRemainder)
+	}
+
+	feeRemainder, feeRemErr := v.FeeRemainderDec()
+	if feeRemErr != nil {
+		return fmt.Errorf("invalid fee remainder: %w", feeRemErr)
+	}
+	if feeRemainder.IsNegative() {
+		return fmt.Errorf("fee remainder cannot be negative: %s", v.FeeRemainder)
+	}
+	if !feeRemainder.LT(sdkmath.LegacyOneDec()) {
+		return fmt.Errorf("fee remainder must be less than one whole unit: %s", v.FeeRemainder)
+	}
+
 	if err := ValidateSwapLimits(v.MinSwapInValue, v.MaxSwapInValue); err != nil {
 		return fmt.Errorf("failed to validate swap-in limits: %w", err)
 	}
@@ -337,7 +372,53 @@ func (v VaultAccount) Validate() error {
 		return fmt.Errorf("failed to validate swap-out limits: %w", err)
 	}
 
+	if err := ValidateSwapLimits("", v.MaxTotalValue); err != nil {
+		return fmt.Errorf("failed to validate max total value: %w", err)
+	}
+
 	return nil
+}
+
+// ExceedsMaxTotalValue reports whether adding deposit to tvv would push the vault past its MaxTotalValue.
+// An empty MaxTotalValue means no cap, and a sum too large to represent always exceeds it.
+func (v VaultAccount) ExceedsMaxTotalValue(tvv, deposit sdkmath.Int) (bool, error) {
+	if v.MaxTotalValue == "" {
+		return false, nil
+	}
+	maxTotal, err := ParseIntString("max total value", v.MaxTotalValue)
+	if err != nil {
+		return false, fmt.Errorf("failed to parse max total value: %w", err)
+	}
+	total, err := tvv.SafeAdd(deposit)
+	if err != nil {
+		return true, nil
+	}
+	return total.GT(maxTotal), nil
+}
+
+// parseAccrualRemainder parses a persisted remainder string, treating empty as zero so
+// vaults persisted before the remainder fields existed keep loading.
+func parseAccrualRemainder(remainder string) (sdkmath.LegacyDec, error) {
+	if remainder == "" {
+		return sdkmath.LegacyZeroDec(), nil
+	}
+	dec, err := sdkmath.LegacyNewDecFromStr(remainder)
+	if err != nil {
+		return sdkmath.LegacyDec{}, fmt.Errorf("failed to parse accrual remainder %q: %w", remainder, err)
+	}
+	return dec, nil
+}
+
+// InterestRemainderDec returns the carried sub-unit interest remainder as a decimal,
+// treating the empty legacy value as zero.
+func (v VaultAccount) InterestRemainderDec() (sdkmath.LegacyDec, error) {
+	return parseAccrualRemainder(v.InterestRemainder)
+}
+
+// FeeRemainderDec returns the carried sub-unit AUM fee remainder as a decimal, treating
+// the empty legacy value as zero.
+func (v VaultAccount) FeeRemainderDec() (sdkmath.LegacyDec, error) {
+	return parseAccrualRemainder(v.FeeRemainder)
 }
 
 // InterestEnabled returns true if the vault is currently configured to use interest.

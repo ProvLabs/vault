@@ -7,6 +7,7 @@ This document describes all events emitted by the `x/vault` module and how to us
 <!-- TOC -->
 - [Lifecycle](#lifecycle)
   - [EventVaultCreated](#eventvaultcreated)
+  - [EventShareMarkerAdopted](#eventsharemarkeradopted)
   - [EventVaultPaused](#eventvaultpaused)
   - [EventVaultUnpaused](#eventvaultunpaused)
   - [EventAssetManagerSet](#eventassetmanagerset)
@@ -33,6 +34,7 @@ This document describes all events emitted by the `x/vault` module and how to us
   - [EventToggleSwapIn](#eventtoggleswapin)
   - [EventToggleSwapOut](#eventtoggleswapout)
   - [EventWithdrawalDelayUpdated](#eventwithdrawaldelayupdated)
+  - [EventMaxTotalValueUpdated](#eventmaxtotalvalueupdated)
 - [Bridge](#bridge)
   - [EventBridgeAddressSet](#eventbridgeaddressset)
   - [EventBridgeToggled](#eventbridgetoggled)
@@ -62,6 +64,18 @@ Emitted when a vault is created.
 * `admin` — vault admin
 * `share_denom` — vault share token denom
 * `underlying_asset` — base collateral denom
+
+---
+
+### EventShareMarkerAdopted
+
+Emitted when `CreateVault` adopts a share marker created in advance, replacing its grants and settings with the vault's. Emitted before `EventVaultCreated`.
+
+**Fields**
+
+* `vault_address`: vault that adopted the marker
+* `share_denom`: denom of the adopted marker
+* `authority`: `CreateVault` signer that held admin access on the marker
 
 ---
 
@@ -241,6 +255,7 @@ Emitted when the 15 bps AUM technology fee is collected.
 * `requested_amount` — total accrued fee for this period + any previous unpaid amount (underlying denom)
 * `aum_snapshot` — TVV snapshot used for calculation (underlying denom)
 * `outstanding_amount` — remaining unpaid fee after this collection (underlying denom)
+* `forfeited_amount` — liability dropped by the gross-TVV cap in this collection; zero when the cap did not engage (underlying denom)
 * `duration_seconds` — time period covered by this collection
 
 ---
@@ -366,6 +381,18 @@ Emitted when the vault's withdrawal delay is updated.
 * `vault_address` — vault
 * `authority` — actor (admin or asset manager)
 * `withdrawal_delay_seconds` — new delay value in seconds
+
+---
+
+### EventMaxTotalValueUpdated
+
+Emitted when the vault's total value cap is updated.
+
+**Fields**
+
+* `vault_address`: vault
+* `authority`: actor (admin or asset manager)
+* `max_total_value`: integer string in underlying units (`""` when cleared)
 
 ---
 

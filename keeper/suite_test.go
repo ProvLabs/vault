@@ -15,6 +15,7 @@ import (
 	"github.com/cometbft/cometbft/crypto/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	vestingexported "github.com/cosmos/cosmos-sdk/x/auth/vesting/exported"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 	"github.com/cosmos/gogoproto/proto"
@@ -25,6 +26,7 @@ import (
 	metadatatypes "github.com/provenance-io/provenance/x/metadata/types"
 	suite "github.com/stretchr/testify/suite"
 
+	"github.com/provlabs/vault/interest"
 	"github.com/provlabs/vault/keeper"
 	"github.com/provlabs/vault/simapp"
 	"github.com/provlabs/vault/simulation"
@@ -270,6 +272,39 @@ func (s *TestSuite) writeVaultDesiredRate(vaultAddr sdk.AccAddress, rate string)
 	s.Require().NoError(err, "GetVault should not error for vault %s", vaultAddr)
 	s.Require().NotNil(vault, "vault %s should exist before its desired rate is rewritten", vaultAddr)
 	vault.DesiredInterestRate = rate
+	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+	return vault
+}
+
+// swapLimits holds the four per-swap value limits a VaultAccount stores.
+type swapLimits struct {
+	minSwapIn  string
+	maxSwapIn  string
+	minSwapOut string
+	maxSwapOut string
+}
+
+// swapLimitsOf returns the four swap limits stored on the vault.
+func swapLimitsOf(vault *types.VaultAccount) swapLimits {
+	return swapLimits{
+		minSwapIn:  vault.MinSwapInValue,
+		maxSwapIn:  vault.MaxSwapInValue,
+		minSwapOut: vault.MinSwapOutValue,
+		maxSwapOut: vault.MaxSwapOutValue,
+	}
+}
+
+// writeSwapLimitsUnvalidated writes swap limits straight through the auth keeper, bypassing the
+// validation SetVaultAccount performs, so tests can install limits in a form only earlier
+// releases accepted. It returns the stored vault.
+func (s *TestSuite) writeSwapLimitsUnvalidated(vaultAddr sdk.AccAddress, limits swapLimits) *types.VaultAccount {
+	vault, err := s.k.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "GetVault should not error for vault %s", vaultAddr)
+	s.Require().NotNil(vault, "vault %s should exist before its swap limits are rewritten", vaultAddr)
+	vault.MinSwapInValue = limits.minSwapIn
+	vault.MaxSwapInValue = limits.maxSwapIn
+	vault.MinSwapOutValue = limits.minSwapOut
+	vault.MaxSwapOutValue = limits.maxSwapOut
 	s.k.AuthKeeper.SetAccount(s.ctx, vault)
 	return vault
 }
@@ -870,6 +905,7 @@ type vaultAttrs struct {
 	minSwapOut             string
 	maxSwapIn              string
 	maxSwapOut             string
+	authority              string
 	expected               types.VaultAccount
 }
 
@@ -881,6 +917,7 @@ func (v vaultAttrs) GetMinSwapInValue() string         { return v.minSwapIn }
 func (v vaultAttrs) GetMinSwapOutValue() string        { return v.minSwapOut }
 func (v vaultAttrs) GetMaxSwapInValue() string         { return v.maxSwapIn }
 func (v vaultAttrs) GetMaxSwapOutValue() string        { return v.maxSwapOut }
+func (v vaultAttrs) GetAuthority() string              { return v.authority }
 
 // createSingleDenomVault creates a single-denom vault via keeper.CreateVault. It is the
 // shared workhorse behind the base-vault helpers now that vaults are single-denom.
@@ -995,6 +1032,53 @@ func (s *TestSuite) SetGovOnlyVaultCreation(govOnly bool) {
 	s.Require().NoError(err, "failed to read params before setting gov_only_vault_creation to %t", govOnly)
 	params.GovOnlyVaultCreation = govOnly
 	s.Require().NoError(s.k.Params.Set(s.ctx, params), "failed to set gov_only_vault_creation to %t", govOnly)
+}
+
+// setMarkerMaxSupply overwrites the x/marker max_supply param.
+func (s *TestSuite) setMarkerMaxSupply(maxSupply sdkmath.Int) {
+	params := s.simApp.MarkerKeeper.GetParams(s.ctx)
+	params.MaxSupply = maxSupply
+	s.simApp.MarkerKeeper.SetParams(s.ctx, params)
+}
+
+// setupVaultWithBridgedOutShares creates a vault, deposits localAssets from the admin, then bridges
+// bridgedOutShares of the minted shares to a remote chain using the admin as the bridge address.
+func (s *TestSuite) setupVaultWithBridgedOutShares(underlyingDenom, shareDenom string, localAssets int64, bridgedOutShares sdk.Coin) *types.VaultAccount {
+	vault := s.setupBaseVault(underlyingDenom, shareDenom)
+	deposit := sdk.NewInt64Coin(underlyingDenom, localAssets)
+	_, err := s.k.SwapIn(s.ctx, vault.GetAddress(), s.adminAddr, deposit)
+	s.Require().NoError(err, "setup: swapping %s into vault %s should succeed", deposit, shareDenom)
+
+	vault, err = s.k.GetVault(s.ctx, vault.GetAddress())
+	s.Require().NoError(err, "setup: failed to reload vault %s after deposit", shareDenom)
+	vault.BridgeEnabled = true
+	vault.BridgeAddress = s.adminAddr.String()
+	s.Require().NoError(s.k.SetVaultAccount(s.ctx, vault), "setup: failed to enable bridge for vault %s", shareDenom)
+
+	_, err = keeper.NewMsgServer(s.simApp.VaultKeeper).BridgeBurnShares(s.ctx, &types.MsgBridgeBurnSharesRequest{
+		VaultAddress: vault.GetAddress().String(),
+		Bridge:       s.adminAddr.String(),
+		Shares:       bridgedOutShares,
+	})
+	s.Require().NoError(err, "setup: bridging %s out of vault %s should succeed", bridgedOutShares, shareDenom)
+	return vault
+}
+
+// setAumFeeParams overwrites the module's default_aum_fee_bips and max_aum_fee_bips params without validation.
+func (s *TestSuite) setAumFeeParams(defaultAumFeeBips, maxAumFeeBips uint32) {
+	params, err := s.k.Params.Get(s.ctx)
+	s.Require().NoError(err, "failed to read params before setting default %d and max %d aum fee bips", defaultAumFeeBips, maxAumFeeBips)
+	params.DefaultAumFeeBips = defaultAumFeeBips
+	params.MaxAumFeeBips = maxAumFeeBips
+	s.Require().NoError(s.k.Params.Set(s.ctx, params), "failed to set default %d and max %d aum fee bips", defaultAumFeeBips, maxAumFeeBips)
+}
+
+// setVaultAumFeeBips writes a vault's aum_fee_bips directly, bypassing the max_aum_fee_bips check.
+func (s *TestSuite) setVaultAumFeeBips(vaultAddr sdk.AccAddress, bips uint32) {
+	vault, err := s.k.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "failed to get vault %s before setting aum fee bips to %d", vaultAddr, bips)
+	vault.AumFeeBips = bips
+	s.k.AuthKeeper.SetAccount(s.ctx, vault)
 }
 
 // FundMarker mints and sends the provided coins to the marker account associated with the share denom.
@@ -1331,7 +1415,7 @@ func (s *TestSuite) createLegacyVaultAccount(shareDenom, underlyingDenom, paymen
 // denom whose internal NAV the overflow tests overwrite with oversized price/volume via
 // seedOversizedNAV.
 func (s *TestSuite) setupOversizedNAVVault() (*types.VaultAccount, keeper.Keeper, string, string) {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -1366,6 +1450,53 @@ func (s *TestSuite) pauseVaultBy(vaultAddr sdk.AccAddress, pausedBy string, forc
 	vault.PausedBy = pausedBy
 	vault.PausedForced = forced
 	s.Require().NoError(s.k.SetVaultAccount(s.ctx, vault), "should persist paused vault %s", vaultAddr)
+	return vault
+}
+
+// accrualState is the interest and fee accrual state pauseVaultWithAccrualState writes onto a
+// paused vault. An empty currentRate leaves the zero rate the pause set.
+type accrualState struct {
+	currentRate      string
+	periodStart      int64
+	periodTimeout    int64
+	feePeriodStart   int64
+	feePeriodTimeout int64
+}
+
+// pauseVaultWithAccrualState pauses a vault through the PauseVault handler, then writes accrual
+// state onto it without validation and files the queue entries that state implies: a payout or fee
+// timeout entry for a non-zero timeout, and payout verification membership for an open interest
+// period with no timeout. It stages the paused vaults the paused-accrual invariant must catch.
+func (s *TestSuite) pauseVaultWithAccrualState(vaultAddr sdk.AccAddress, forced bool, accrual accrualState) *types.VaultAccount {
+	_, err := keeper.NewMsgServer(s.simApp.VaultKeeper).PauseVault(s.ctx, &types.MsgPauseVaultRequest{
+		Authority:    s.adminAddr.String(),
+		VaultAddress: vaultAddr.String(),
+		Reason:       "staged pause",
+		Force:        forced,
+	})
+	s.Require().NoError(err, "pausing vault %s with force=%t should succeed", vaultAddr, forced)
+
+	vault, err := s.k.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "should get paused vault %s to stage its accrual state", vaultAddr)
+	if accrual.currentRate != "" {
+		vault.CurrentInterestRate = accrual.currentRate
+		vault.DesiredInterestRate = accrual.currentRate
+	}
+	vault.PeriodStart = accrual.periodStart
+	vault.PeriodTimeout = accrual.periodTimeout
+	vault.FeePeriodStart = accrual.feePeriodStart
+	vault.FeePeriodTimeout = accrual.feePeriodTimeout
+	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+
+	if accrual.periodTimeout != 0 {
+		s.Require().NoError(s.k.PayoutTimeoutQueue.Enqueue(s.ctx, accrual.periodTimeout, vaultAddr), "should enqueue payout timeout %d for vault %s", accrual.periodTimeout, vaultAddr)
+	}
+	if accrual.feePeriodTimeout != 0 {
+		s.Require().NoError(s.k.FeeTimeoutQueue.Enqueue(s.ctx, accrual.feePeriodTimeout, vaultAddr), "should enqueue fee timeout %d for vault %s", accrual.feePeriodTimeout, vaultAddr)
+	}
+	if accrual.periodStart != 0 && accrual.periodTimeout == 0 {
+		s.Require().NoError(s.k.PayoutVerificationSet.Set(s.ctx, vaultAddr), "should add vault %s to the payout verification set", vaultAddr)
+	}
 	return vault
 }
 
@@ -1467,6 +1598,59 @@ func (s *TestSuite) assertShareNavMirrorsNetTVV(vault *types.VaultAccount) {
 		"mirrored share NAV volume should equal the recorded share supply for vault %s", vault.GetAddress())
 }
 
+// accrualScenarioResult reports what a runSubUnitAccrualScenario run settled and the final
+// carried remainders.
+type accrualScenarioResult struct {
+	markerDelta       sdkmath.Int
+	vaultDelta        sdkmath.Int
+	collectorDelta    sdkmath.Int
+	interestRemainder string
+	feeRemainder      string
+}
+
+// runSubUnitAccrualScenario provisions a fresh vault with legacy empty remainders and
+// reconciles it windowCount times at windowSeconds intervals, returning the underlying-denom
+// balance deltas and final remainders. It resets the suite, so each call is an independent
+// scenario.
+func (s *TestSuite) runSubUnitAccrualScenario(interestRate string, aumFeeBips uint32, windowSeconds int64, windowCount int) accrualScenarioResult {
+	s.SetupTest()
+
+	shareDenom := "vaultshares"
+	underlying := sdk.NewInt64Coin("underlying", 100_000_000)
+	totalShares := sdk.NewInt64Coin(shareDenom, 1_000_000_000)
+	baseTime := time.Unix(1_700_000_000, 0)
+
+	vaultAddr, vault := s.setupReconcileVault(interestRate, baseTime.Unix(), false, underlying, shareDenom, totalShares, baseTime)
+	vault.AumFeeBips = aumFeeBips
+	vault.InterestRemainder = ""
+	vault.FeeRemainder = ""
+	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+
+	collectorAddr := s.EnsureTechFeeAccount()
+	markerAddr := markertypes.MustGetMarkerAddress(shareDenom)
+	startMarker := s.simApp.BankKeeper.GetBalance(s.ctx, markerAddr, underlying.Denom).Amount
+	startVault := s.simApp.BankKeeper.GetBalance(s.ctx, vaultAddr, underlying.Denom).Amount
+	startCollector := s.simApp.BankKeeper.GetBalance(s.ctx, collectorAddr, underlying.Denom).Amount
+
+	for i := 1; i <= windowCount; i++ {
+		s.ctx = s.ctx.WithBlockTime(baseTime.Add(time.Duration(int64(i)*windowSeconds) * time.Second))
+		v, err := s.k.GetVault(s.ctx, vaultAddr)
+		s.Require().NoError(err, "failed to get vault %s before reconcile window %d", vaultAddr, i)
+		s.Require().NoError(s.k.TestAccessor_reconcileVault(s.T(), s.ctx, v), "reconcile should succeed on window %d of %d", i, windowCount)
+	}
+
+	finalVault, err := s.k.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "failed to get vault %s after the final reconcile window", vaultAddr)
+
+	return accrualScenarioResult{
+		markerDelta:       s.simApp.BankKeeper.GetBalance(s.ctx, markerAddr, underlying.Denom).Amount.Sub(startMarker),
+		vaultDelta:        s.simApp.BankKeeper.GetBalance(s.ctx, vaultAddr, underlying.Denom).Amount.Sub(startVault),
+		collectorDelta:    s.simApp.BankKeeper.GetBalance(s.ctx, collectorAddr, underlying.Denom).Amount.Sub(startCollector),
+		interestRemainder: finalVault.InterestRemainder,
+		feeRemainder:      finalVault.FeeRemainder,
+	}
+}
+
 // setupReconcileVault initializes a vault with the provided parameters, including markers and funding.
 func (s *TestSuite) setupReconcileVault(interestRate string, periodStartSeconds int64, paused bool, underlying sdk.Coin, shareDenom string, totalShares sdk.Coin, testBlockTime time.Time) (sdk.AccAddress, *types.VaultAccount) {
 	s.requireAddFinalizeAndActivateMarker(underlying, s.adminAddr)
@@ -1497,6 +1681,37 @@ func (s *TestSuite) setupReconcileVault(interestRate string, periodStartSeconds 
 	s.ctx = s.ctx.WithEventManager(sdk.NewEventManager())
 
 	return vaultAddr, vault
+}
+
+// setupCappedVault creates a swap-in enabled vault whose principal holds principal units of the
+// underlying at a 1:1 share price, with interest accruing at interestRate for accruedSeconds before
+// the current block and the given MaxTotalValue. The vault reserves are funded with principal units
+// so accrued interest can be paid on the next reconcile.
+func (s *TestSuite) setupCappedVault(underlyingDenom, shareDenom string, principal int64, interestRate string, accruedSeconds int64, maxTotalValue string) *types.VaultAccount {
+	blockTime := time.Unix(1_700_000_000, 0)
+	totalShares := sdk.NewCoin(shareDenom, utils.ShareScalar.MulRaw(principal))
+	_, vault := s.setupReconcileVault(interestRate, blockTime.Unix()-accruedSeconds, false, sdk.NewInt64Coin(underlyingDenom, principal), shareDenom, totalShares, blockTime)
+	vault.SwapInEnabled = true
+	vault.MaxTotalValue = maxTotalValue
+	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+	return vault
+}
+
+// setupCappedHeldAssetVault creates a swap-in enabled vault whose principal holds principal units of
+// a NAV-priced asset at par and no underlying, so negative interest has nothing to reclaim. Interest
+// accrues at interestRate for accruedSeconds before the current block, and the vault carries the given MaxTotalValue.
+func (s *TestSuite) setupCappedHeldAssetVault(underlyingDenom, shareDenom string, principal int64, interestRate string, accruedSeconds int64, maxTotalValue string) *types.VaultAccount {
+	blockTime := time.Unix(1_700_000_000, 0)
+	s.SetCtxBlockTime(blockTime)
+	vault := s.setupHeldNAVVault(underlyingDenom, shareDenom, "held"+shareDenom, sdk.NewInt64Coin(underlyingDenom, principal), principal, principal)
+	vault.CurrentInterestRate = interestRate
+	vault.DesiredInterestRate = interestRate
+	vault.PeriodStart = blockTime.Unix() - accruedSeconds
+	vault.TotalShares = sdk.NewCoin(shareDenom, utils.ShareScalar.MulRaw(principal))
+	vault.SwapInEnabled = true
+	vault.MaxTotalValue = maxTotalValue
+	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+	return vault
 }
 
 // setupBridgeVault creates and activates the underlying marker, creates a vault for
@@ -1608,11 +1823,12 @@ func expectedWithSimpleAPY(baseAmt sdkmath.Int, rateStr string, seconds int64) (
 }
 
 // createVaultFeeCollectedEvent constructs the expected EventVaultFeeCollected event.
-func createVaultFeeCollectedEvent(vaultAddr sdk.AccAddress, aumSnapshot, collected, requested, outstanding sdk.Coin, duration int64) sdk.Event {
+func createVaultFeeCollectedEvent(vaultAddr sdk.AccAddress, aumSnapshot, collected, requested, outstanding, forfeited sdk.Coin, duration int64) sdk.Event {
 	return sdk.NewEvent("provlabs.vault.v1.EventVaultFeeCollected",
 		sdk.NewAttribute("aum_snapshot", aumSnapshot.String()),
 		sdk.NewAttribute("collected_amount", collected.String()),
 		sdk.NewAttribute("duration_seconds", fmt.Sprintf("%v", duration)),
+		sdk.NewAttribute("forfeited_amount", forfeited.String()),
 		sdk.NewAttribute("outstanding_amount", outstanding.String()),
 		sdk.NewAttribute("requested_amount", requested.String()),
 		sdk.NewAttribute("vault_address", vaultAddr.String()),
@@ -1649,16 +1865,20 @@ func buildSingleVaultGenesisState(shareDenom, underlying, admin string, navs []t
 	}
 }
 
-// buildSingleVaultPendingSwapOutGenesisState constructs a GenesisState containing one vault and a
-// single pending swap-out queue entry without touching chain state. Use this to prepare a genesis
+// genesisPendingSwapOutLatestSequenceNumber is the pending swap-out sequence every
+// genesis fixture built by buildSingleVaultPendingSwapOutGenesisState carries.
+const genesisPendingSwapOutLatestSequenceNumber uint64 = 55
+
+// buildSingleVaultPendingSwapOutGenesisState constructs a GenesisState containing one vault and the
+// given pending swap-out queue entries without touching chain state. Use this to prepare a genesis
 // payload for pending swap-out validation tests where InitGenesis must not be called in advance.
-func buildSingleVaultPendingSwapOutGenesisState(shareDenom, underlying, admin string, entry types.PendingSwapOutQueueEntry) *types.GenesisState {
+func buildSingleVaultPendingSwapOutGenesisState(shareDenom, underlying, admin string, entries ...types.PendingSwapOutQueueEntry) *types.GenesisState {
 	return &types.GenesisState{
 		Params: types.DefaultParams(),
 		Vaults: []types.VaultAccount{makeGenesisVaultAccount(shareDenom, underlying, admin)},
 		PendingSwapOutQueue: types.PendingSwapOutQueue{
-			LatestSequenceNumber: 55,
-			Entries:              []types.PendingSwapOutQueueEntry{entry},
+			LatestSequenceNumber: genesisPendingSwapOutLatestSequenceNumber,
+			Entries:              entries,
 		},
 	}
 }
@@ -1691,4 +1911,66 @@ func (s *TestSuite) findLastEventVaultPaused() *types.EventVaultPaused {
 		return paused
 	}
 	return nil
+}
+
+// findLastEventShareMarkerAdopted returns the most recent EventShareMarkerAdopted decoded from the
+// context event manager, or nil when none has been emitted.
+func (s *TestSuite) findLastEventShareMarkerAdopted() *types.EventShareMarkerAdopted {
+	events := s.ctx.EventManager().Events()
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Type != "provlabs.vault.v1.EventShareMarkerAdopted" {
+			continue
+		}
+		msg, err := sdk.ParseTypedEvent(abci.Event(events[i]))
+		s.Require().NoError(err, "parsing the EventShareMarkerAdopted typed event should succeed")
+		adopted, ok := msg.(*types.EventShareMarkerAdopted)
+		s.Require().True(ok, "parsed event should be *EventShareMarkerAdopted")
+		return adopted
+	}
+	return nil
+}
+
+// newBaseAccount returns a numbered, unsaved base account at addr.
+func (s *TestSuite) newBaseAccount(addr sdk.AccAddress) *authtypes.BaseAccount {
+	baseAccount, ok := s.simApp.AccountKeeper.NewAccountWithAddress(s.ctx, addr).(*authtypes.BaseAccount)
+	s.Require().True(ok, "new account at %s should be a base account", addr)
+	return baseAccount
+}
+
+// setFundedVestingAccount stores vestingAccount and funds it with its original vesting coins, as
+// MsgCreateVestingAccount does. It takes buildErr so a vesting account constructor can be passed directly.
+func (s *TestSuite) setFundedVestingAccount(vestingAccount vestingexported.VestingAccount, buildErr error) {
+	s.Require().NoError(buildErr, "failed to build vesting account")
+	s.simApp.AccountKeeper.SetAccount(s.ctx, vestingAccount)
+	s.Require().NoError(FundAccount(s.ctx, s.simApp, vestingAccount.GetAddress(), vestingAccount.GetOriginalVesting()),
+		"failed to fund vesting account %s", vestingAccount.GetAddress())
+}
+
+// addProposedShareMarker creates a Proposed, deposit-protected coin marker for denom managed by manager, with delete
+// access for manager plus grants, as an account sending MsgAddMarkerRequest could.
+func (s *TestSuite) addProposedShareMarker(denom string, manager sdk.AccAddress, grants ...markertypes.AccessGrant) {
+	s.Require().NoError(simulation.AddProposedShareMarker(s.ctx, s.simApp.MarkerKeeper, denom, manager, grants...), "failed to add proposed marker %s", denom)
+}
+
+// Denoms shared by the CreateVault squatting tests.
+const (
+	squattingShareDenom      = "jackthecat"
+	squattingUnderlyingDenom = "uylds.fcc"
+)
+
+// requireSquattingUnderlyingMarker activates the underlying marker the CreateVault squatting tests
+// share, with 1_000_000 supply managed by the suite admin.
+func (s *TestSuite) requireSquattingUnderlyingMarker() {
+	s.requireAddFinalizeAndActivateMarker(sdk.NewInt64Coin(squattingUnderlyingDenom, 1_000_000), s.adminAddr)
+}
+
+// expectedSettledInterest folds the vault's carried InterestRemainder into the interest accrued on
+// principal over periodDuration, giving the whole units a reconcile settles.
+func (s *TestSuite) expectedSettledInterest(vault *types.VaultAccount, principal sdk.Coin, periodDuration int64) sdkmath.Int {
+	interestDec, err := interest.CalculateInterestEarnedDec(principal, vault.CurrentInterestRate, periodDuration)
+	s.Require().NoError(err, "failed to calculate decimal interest for vault %s", vault.Address)
+	carried, err := vault.InterestRemainderDec()
+	s.Require().NoError(err, "failed to parse interest remainder %q for vault %s", vault.InterestRemainder, vault.Address)
+	whole, _ := interest.FoldRemainder(interestDec, carried)
+	return whole
 }

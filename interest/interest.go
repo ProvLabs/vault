@@ -19,34 +19,29 @@ const (
 	EulerPrecision = 17
 )
 
-// CalculateInterestEarned computes the continuously compounded interest for a given principal over a period.
-//
-// It uses the formula `Interest = P * (e^(rt)) - P`, where:
-//   - P is the `principal`.
-//   - r is the annual `rate`.
-//   - t is the time in years, derived from (`periodSeconds` / 31_536_000).
-//
-// This function returns the interest as a `cosmosmath.Int`, truncating any fractional part to ensure compatibility with coin amounts.
-// It uses deterministic arithmetic via `cosmosmath.LegacyDec` and approximates e^x using a Maclaurin series (`utils.ExpDec`).
-func CalculateInterestEarned(principal sdk.Coin, rate string, periodSeconds int64) (amount sdkmath.Int, err error) {
+// CalculateInterestEarnedDec computes the continuously compounded interest
+// `P * e^(rt) - P` for a principal over a period, returning the untruncated decimal
+// so callers can carry the sub-unit fraction across periods. It uses deterministic
+// LegacyDec arithmetic with a Maclaurin-series e^x (`utils.ExpDec`).
+func CalculateInterestEarnedDec(principal sdk.Coin, rate string, periodSeconds int64) (amount sdkmath.LegacyDec, err error) {
 	// Recover any LegacyDec overflow panic so callers receive an error and skip the
 	// vault instead of propagating the panic. This guard covers both the ExpDec
 	// Maclaurin accumulator and the subsequent p.Mul(eRt) final-amount multiply,
 	// neither of which has a SafeMul equivalent in LegacyDec.
 	defer func() {
 		if rec := recover(); rec != nil {
-			amount = sdkmath.Int{}
+			amount = sdkmath.LegacyDec{}
 			err = fmt.Errorf("interest calculation overflow (rate=%s, periodSeconds=%d): %v", rate, periodSeconds, rec)
 		}
 	}()
 
 	r, err := sdkmath.LegacyNewDecFromStr(rate)
 	if err != nil {
-		return sdkmath.Int{}, fmt.Errorf("invalid rate string: %w", err)
+		return sdkmath.LegacyDec{}, fmt.Errorf("invalid rate string: %w", err)
 	}
 
 	if periodSeconds <= 0 {
-		return sdkmath.Int{}, errors.New("periodSeconds must be positive")
+		return sdkmath.LegacyDec{}, errors.New("periodSeconds must be positive")
 	}
 
 	// P = principal amount as a deterministic decimal
@@ -61,42 +56,35 @@ func CalculateInterestEarned(principal sdk.Coin, rate string, periodSeconds int6
 	// e_rt = e^(rt) using the deterministic Maclaurin series approximation
 	eRt, err := utils.ExpDec(rt, EulerPrecision)
 	if err != nil {
-		return sdkmath.Int{}, fmt.Errorf("failed to compute e^(rt): %w", err)
+		return sdkmath.LegacyDec{}, fmt.Errorf("failed to compute e^(rt): %w", err)
 	}
 
 	// final amount A = P * e^(rt)
 	finalAmount := p.Mul(eRt)
 
 	// interest = A - P
-	interestAmountDec := finalAmount.Sub(p)
-
-	// Truncate to an integer amount for the coin, as coins cannot have fractional parts.
-	return interestAmountDec.TruncateInt(), nil
+	return finalAmount.Sub(p), nil
 }
 
-// CalculateAUMFee computes the technology fee based on the vault's AUM and configured basis points.
-//
-// Formula:
-//
-//	Fee = (AUM * (bips / 10000) * duration) / 31536000 (SecondsPerYear)
-//
-// Returns the fee as a truncated sdkmath.Int.
-func CalculateAUMFee(aum sdkmath.Int, bips uint32, duration int64) (fee sdkmath.Int, err error) {
+// CalculateAUMFeeDec computes the technology fee
+// `(AUM * bips/10_000 * duration) / SecondsPerYear`, returning the untruncated decimal
+// so callers can carry the sub-unit fraction across periods.
+func CalculateAUMFeeDec(aum sdkmath.Int, bips uint32, duration int64) (fee sdkmath.LegacyDec, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			fee = sdkmath.Int{}
+			fee = sdkmath.LegacyDec{}
 			err = fmt.Errorf("aum fee calculation overflow (aum=%s, bips=%d, duration=%d): %v", aum, bips, duration, rec)
 		}
 	}()
 
 	if aum.IsNegative() {
-		return sdkmath.Int{}, errors.New("aum cannot be negative")
+		return sdkmath.LegacyDec{}, errors.New("aum cannot be negative")
 	}
 	if duration < 0 {
-		return sdkmath.Int{}, errors.New("duration cannot be negative")
+		return sdkmath.LegacyDec{}, errors.New("duration cannot be negative")
 	}
 	if duration == 0 || aum.IsZero() || bips == 0 {
-		return sdkmath.ZeroInt(), nil
+		return sdkmath.LegacyZeroDec(), nil
 	}
 
 	rate := sdkmath.LegacyNewDec(int64(bips)).Quo(sdkmath.LegacyNewDec(10_000))
@@ -107,6 +95,14 @@ func CalculateAUMFee(aum sdkmath.Int, bips uint32, duration int64) (fee sdkmath.
 	durationDec := sdkmath.LegacyNewDec(duration)
 	yearDec := sdkmath.LegacyNewDec(SecondsPerYear)
 
-	feeDec := aumDec.Mul(rate).Mul(durationDec).Quo(yearDec)
-	return feeDec.TruncateInt(), nil
+	return aumDec.Mul(rate).Mul(durationDec).Quo(yearDec), nil
+}
+
+// FoldRemainder adds the carried sub-unit remainder to a newly accrued decimal and splits
+// the total into whole units to settle now and the fraction to carry forward. Truncation is
+// toward zero, so the remainder keeps the combined sign and stays below one whole unit.
+func FoldRemainder(accrued, carried sdkmath.LegacyDec) (sdkmath.Int, sdkmath.LegacyDec) {
+	combined := accrued.Add(carried)
+	whole := combined.TruncateInt()
+	return whole, combined.Sub(sdkmath.LegacyNewDecFromInt(whole))
 }

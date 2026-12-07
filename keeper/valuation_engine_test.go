@@ -229,7 +229,7 @@ func (s *TestSuite) TestUnitPriceFraction_Table() {
 }
 
 func (s *TestSuite) TestToUnderlyingAssetAmount() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -238,15 +238,15 @@ func (s *TestSuite) TestToUnderlyingAssetAmount() {
 
 	val, err := testKeeper.ToUnderlyingAssetAmount(s.ctx, *vault, sdk.NewInt64Coin(heldDenom, 4))
 	s.Require().NoError(err, "to-underlying should succeed for valid NAV")
-	s.Require().Equal(math.NewInt(2), val, "4 usdc at 1/2 should be 2 ylds")
+	s.Require().Equal(math.NewInt(2), val, "4 usdc at 1/2 should be 2 uylds.fcc")
 
 	valFloor, err := testKeeper.ToUnderlyingAssetAmount(s.ctx, *vault, sdk.NewInt64Coin(heldDenom, 5))
 	s.Require().NoError(err, "to-underlying with floor should succeed")
-	s.Require().Equal(math.NewInt(2), valFloor, "5 usdc at 1/2 should floor to 2 ylds (not 2.5)")
+	s.Require().Equal(math.NewInt(2), valFloor, "5 usdc at 1/2 should floor to 2 uylds.fcc (not 2.5)")
 
 	valZero, err := testKeeper.ToUnderlyingAssetAmount(s.ctx, *vault, sdk.NewInt64Coin(heldDenom, 0))
 	s.Require().NoError(err, "to-underlying with zero amount should succeed")
-	s.Require().Equal(math.ZeroInt(), valZero, "0 usdc should convert to 0 ylds")
+	s.Require().Equal(math.ZeroInt(), valZero, "0 usdc should convert to 0 uylds.fcc")
 
 	_, err = testKeeper.ToUnderlyingAssetAmount(s.ctx, *vault, sdk.NewInt64Coin("unknown", 5))
 	s.Require().Error(err, "should error when NAV missing for input denom")
@@ -279,7 +279,7 @@ func (s *TestSuite) TestNAVConversion_OversizedNAVReturnsErrorNotPanic() {
 }
 
 func (s *TestSuite) TestToUnderlyingAssetAmount_IdentityFastPath() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -291,7 +291,7 @@ func (s *TestSuite) TestToUnderlyingAssetAmount_IdentityFastPath() {
 }
 
 func (s *TestSuite) TestGetTVV_ExcludesSharesAndSumsInAsset() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -305,11 +305,11 @@ func (s *TestSuite) TestGetTVV_ExcludesSharesAndSumsInAsset() {
 	testKeeper := s.k
 	totalVaultValueInAsset, err := testKeeper.GetTVV(s.ctx, *vault)
 	s.Require().NoError(err, "get TVV should succeed")
-	s.Require().Equal(math.NewInt(1005), totalVaultValueInAsset, "1000 ylds + 10 usdc at 1/2 should equal 1005 ylds")
+	s.Require().Equal(math.NewInt(1005), totalVaultValueInAsset, "1000 uylds.fcc + 10 usdc at 1/2 should equal 1005 uylds.fcc")
 }
 
 func (s *TestSuite) TestGetTVV_EmptyAndSharesOnly() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -343,7 +343,7 @@ func (s *TestSuite) TestWalkTotalValue_AccumulatorOverflowReturnsErrorNotPanic()
 }
 
 func (s *TestSuite) TestGetTVV_MissingMaterializedTotalIsReportedNotDerived() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 	s.dropStoredTotalValue(vault.GetAddress())
@@ -354,7 +354,7 @@ func (s *TestSuite) TestGetTVV_MissingMaterializedTotalIsReportedNotDerived() {
 }
 
 func (s *TestSuite) TestGetTVV_IncludesUnderlyingPricedHeldAsset() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -373,7 +373,7 @@ func (s *TestSuite) TestGetTVV_IncludesUnderlyingPricedHeldAsset() {
 }
 
 func (s *TestSuite) TestGetTVV_SkipsHeldAssetWithoutNAV() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -391,7 +391,7 @@ func (s *TestSuite) TestGetTVV_SkipsHeldAssetWithoutNAV() {
 }
 
 func (s *TestSuite) TestWalkTotalValue_UnvaluedPrincipalDenomsDoNotChangeValue() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -434,7 +434,7 @@ func (s *TestSuite) TestWalkTotalValue_UnvaluedPrincipalDenomsDoNotChangeValue()
 }
 
 func (s *TestSuite) TestGetTVV_InterestAndFeeAccrueOnHeldAssetBase() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 	vault.AumFeeBips = 100
@@ -472,7 +472,7 @@ func (s *TestSuite) TestGetTVV_InterestAndFeeAccrueOnHeldAssetBase() {
 }
 
 func (s *TestSuite) TestGetTVV_ExcludesReserves() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -486,7 +486,7 @@ func (s *TestSuite) TestGetTVV_ExcludesReserves() {
 }
 
 func (s *TestSuite) TestGetNAVPerShare_FloorsToZeroForTinyPerShare() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -509,7 +509,7 @@ func (s *TestSuite) TestGetNAVPerShare_FloorsToZeroForTinyPerShare() {
 }
 
 func (s *TestSuite) TestGetNAVPerShare_ZeroSupplyAndNormalNAV() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -531,7 +531,7 @@ func (s *TestSuite) TestGetNAVPerShare_ZeroSupplyAndNormalNAV() {
 }
 
 func (s *TestSuite) TestConvertDepositToShares_ValuesHeldAssetsInTVV() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -560,7 +560,7 @@ func (s *TestSuite) TestConvertDepositToShares_ValuesHeldAssetsInTVV() {
 }
 
 func (s *TestSuite) TestConvertDepositToShares_InitialDepositMintsAtParity() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -570,7 +570,7 @@ func (s *TestSuite) TestConvertDepositToShares_InitialDepositMintsAtParity() {
 }
 
 func (s *TestSuite) TestConvertSharesToRedeemCoin_RedeemsInUnderlying() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -593,7 +593,7 @@ func (s *TestSuite) TestConvertSharesToRedeemCoin_RedeemsInUnderlying() {
 }
 
 func (s *TestSuite) TestConvertAndNav_PriceNetOfOutstandingAumFee() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -640,7 +640,7 @@ func (s *TestSuite) TestConvertAndNav_PriceNetOfOutstandingAumFee() {
 }
 
 func (s *TestSuite) TestGetNetTVV_FloorsAtZeroWhenOutstandingExceedsGross() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -663,7 +663,7 @@ func (s *TestSuite) TestGetNetTVV_FloorsAtZeroWhenOutstandingExceedsGross() {
 }
 
 func (s *TestSuite) TestConvertSharesToRedeemCoin_ZeroAndDustRedemption() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -691,7 +691,7 @@ func (s *TestSuite) TestConvertSharesToRedeemCoin_ZeroAndDustRedemption() {
 }
 
 func (s *TestSuite) TestConvertSharesToRedeemCoin_TVVZero_SupplyNonzero() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -711,7 +711,7 @@ func (s *TestSuite) TestConvertSharesToRedeemCoin_TVVZero_SupplyNonzero() {
 }
 
 func (s *TestSuite) TestGetTVV_PausedUsesPausedBalance() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -733,7 +733,7 @@ func (s *TestSuite) TestGetTVV_PausedUsesPausedBalance() {
 }
 
 func (s *TestSuite) TestGetNetTVV_PausedReturnsPausedBalanceWithoutNAV() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -756,7 +756,7 @@ func (s *TestSuite) TestGetNetTVV_PausedReturnsPausedBalanceWithoutNAV() {
 }
 
 func (s *TestSuite) TestGetTVV_MixedPricedAndUnpricedHeldBalances() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	unpricedDenom := "paymenow"
 	shareDenom := "vshare"
@@ -796,30 +796,82 @@ func (s *TestSuite) TestGetTVV_MixedPricedAndUnpricedHeldBalances() {
 }
 
 func (s *TestSuite) TestEstimateTotalVaultValue_Paused() {
-	underlyingDenom := "ylds"
-	shareDenom := "vshare"
+	const (
+		underlyingDenom = "uylds.fcc"
+		shareDenom      = "vshare"
+	)
+	frozenBalance := sdk.NewInt64Coin(underlyingDenom, 1_000_000)
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
+	s.fundPrincipal(vault, sdk.NewInt64Coin(underlyingDenom, 9_999))
 
-	s.Require().NoError(s.sendCoinsBypass(markertypes.WithBypass(s.ctx), s.adminAddr, vault.PrincipalMarkerAddress(), sdk.NewCoins(
-		sdk.NewInt64Coin(underlyingDenom, 9999),
-	)), "funding principal should succeed")
-	s.Require().NoError(s.k.BankKeeper.SendCoins(s.ctx, s.adminAddr, vault.GetAddress(), sdk.NewCoins(
-		sdk.NewInt64Coin(underlyingDenom, 100),
-	)), "funding reserves should succeed")
+	tests := []struct {
+		name              string
+		pausedBalance     sdk.Coin
+		outstandingAumFee int64
+		currentRate       string
+		periodAge         time.Duration
+		feePeriodAge      time.Duration
+		expectedValue     sdk.Coin
+	}{
+		{
+			name:          "no liabilities and no accrual state",
+			pausedBalance: frozenBalance,
+			currentRate:   types.ZeroInterestRate,
+			expectedValue: frozenBalance,
+		},
+		{
+			name:              "outstanding AUM fee is not subtracted from the frozen balance",
+			pausedBalance:     frozenBalance,
+			outstandingAumFee: 10,
+			currentRate:       types.ZeroInterestRate,
+			expectedValue:     frozenBalance,
+		},
+		{
+			name:          "live interest rate and elapsed period do not project interest",
+			pausedBalance: frozenBalance,
+			currentRate:   "0.25",
+			periodAge:     30 * 24 * time.Hour,
+			expectedValue: frozenBalance,
+		},
+		{
+			name:          "elapsed fee period does not accrue an AUM fee",
+			pausedBalance: frozenBalance,
+			currentRate:   types.ZeroInterestRate,
+			feePeriodAge:  30 * 24 * time.Hour,
+			expectedValue: frozenBalance,
+		},
+		{
+			name:          "unset paused balance reports zero in the underlying asset",
+			pausedBalance: sdk.Coin{},
+			currentRate:   types.ZeroInterestRate,
+			expectedValue: sdk.NewInt64Coin(underlyingDenom, 0),
+		},
+	}
 
-	vault.Paused = true
-	vault.PausedBalance = sdk.NewInt64Coin(underlyingDenom, 42)
-	s.k.AuthKeeper.SetAccount(s.ctx, vault)
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			paused := vault.Clone()
+			paused.Paused = true
+			paused.PausedBalance = tc.pausedBalance
+			paused.OutstandingAumFee = sdk.NewInt64Coin(underlyingDenom, tc.outstandingAumFee)
+			paused.CurrentInterestRate = tc.currentRate
+			if tc.periodAge > 0 {
+				paused.PeriodStart = s.ctx.BlockTime().Add(-tc.periodAge).Unix()
+			}
+			if tc.feePeriodAge > 0 {
+				paused.FeePeriodStart = s.ctx.BlockTime().Add(-tc.feePeriodAge).Unix()
+			}
 
-	testKeeper := s.k
-	estimatedTVV, err := testKeeper.EstimateTotalVaultValue(s.ctx, vault)
+			estimatedTVV, err := s.k.EstimateTotalVaultValue(s.ctx, paused)
 
-	s.Require().NoError(err, "estimation should not error when paused")
-	s.Require().Equal(vault.PausedBalance, estimatedTVV, "estimated TVV should equal PausedBalance when vault is paused")
+			s.Require().NoError(err, "estimation should not error when paused")
+			s.Assert().Equal(tc.expectedValue.String(), estimatedTVV.String(), "estimated TVV should be the frozen paused balance for case %q", tc.name)
+		})
+	}
 }
 
 func (s *TestSuite) TestEstimateTotalVaultValue_SingleAsset() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -839,7 +891,7 @@ func (s *TestSuite) TestEstimateTotalVaultValue_SingleAsset() {
 }
 
 func (s *TestSuite) TestEstimateTotalVaultValue_SingleAsset_WithNegativeInterest() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -873,7 +925,7 @@ func (s *TestSuite) TestEstimateTotalVaultValue_SingleAsset_WithNegativeInterest
 }
 
 func (s *TestSuite) TestEstimateTotalVaultValue_SingleAsset_WithInterest() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -1026,7 +1078,7 @@ func (s *TestSuite) TestEstimateTotalVaultValue_MultiAsset_Table() {
 }
 
 func (s *TestSuite) TestEstimateTotalVaultValue_MultiAsset_WithNAV() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -1062,7 +1114,7 @@ func (s *TestSuite) TestEstimateTotalVaultValue_MultiAsset_WithNAV() {
 }
 
 func (s *TestSuite) TestEstimateTotalVaultValue_MultiAsset_WithNAV_WithNegativeInterest() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	heldDenom := "usdc"
 	shareDenom := "vshare"
 	vault := s.setupHeldAssetVault(underlyingDenom, shareDenom, heldDenom, 1, 2)
@@ -1098,7 +1150,7 @@ func (s *TestSuite) TestEstimateTotalVaultValue_MultiAsset_WithNAV_WithNegativeI
 }
 
 func (s *TestSuite) TestEstimateTotalVaultValue_FullScenario() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	vault := s.setupBaseVault(underlyingDenom, shareDenom)
 
@@ -1141,7 +1193,7 @@ func (s *TestSuite) assertTotalValueMatchesWalk(vaultAddr sdk.AccAddress, step s
 }
 
 func (s *TestSuite) TestTotalValueTracksEveryValueMovingPath() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	heldDenom := "usdc"
 
@@ -1249,29 +1301,8 @@ func (s *TestSuite) TestTotalValueTracksEveryValueMovingPath() {
 	s.assertTotalValueMatchesWalk(vaultAddr, "NAV entry removal")
 }
 
-func (s *TestSuite) TestInitTotalValue_SeedsFromBalanceAlreadyAtThePrincipal() {
-	underlyingDenom := "ylds"
-	shareDenom := "vshare"
-	const parked = 7_777
-
-	principal := markertypes.MustGetMarkerAddress(shareDenom)
-	s.Require().NoError(
-		FundAccount(s.ctx, s.simApp, principal, sdk.NewCoins(sdk.NewInt64Coin(underlyingDenom, parked))),
-		"parking %d%s at the future principal address should succeed", parked, underlyingDenom,
-	)
-
-	vault := s.setupBaseVault(underlyingDenom, shareDenom)
-
-	stored, err := s.k.TotalValues.Get(s.ctx, vault.GetAddress())
-	s.Require().NoError(err, "vault creation should seed a materialized total for vault %s", vault.GetAddress())
-	s.Require().Equal(math.NewInt(parked).String(), stored.String(),
-		"the seeded total must include the %d%s already parked at the principal, not assume zero", parked, underlyingDenom)
-
-	s.assertTotalValueMatchesWalk(vault.GetAddress(), "vault creation over a pre-funded principal")
-}
-
 func (s *TestSuite) TestValueReportingPaths_RefuseAVaultWithNoMaterializedTotal() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	deposit := sdk.NewInt64Coin(underlyingDenom, 50_000)
 
@@ -1321,7 +1352,7 @@ func (s *TestSuite) TestValueReportingPaths_RefuseAVaultWithNoMaterializedTotal(
 }
 
 func (s *TestSuite) TestWithdrawPrincipalFunds_FoldsTheWithdrawalIntoTheStoredTotal() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	deposited := sdk.NewInt64Coin(underlyingDenom, 60_000)
 
@@ -1398,7 +1429,7 @@ func (s *TestSuite) TestWithdrawPrincipalFunds_FoldsTheWithdrawalIntoTheStoredTo
 }
 
 func (s *TestSuite) TestAdjustTotalValue_RefusesADeltaThatWouldGoNegative() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 	deposited := sdk.NewInt64Coin(underlyingDenom, 60_000)
 
@@ -1432,7 +1463,7 @@ func (s *TestSuite) TestAdjustTotalValue_RefusesADeltaThatWouldGoNegative() {
 }
 
 func (s *TestSuite) TestResumeVault_BalanceLookupsDoNotGrowWithTheNAVTable() {
-	underlyingDenom := "ylds"
+	underlyingDenom := "uylds.fcc"
 	shareDenom := "vshare"
 
 	balanceLookupsToUnpause := func(navEntries int) int {

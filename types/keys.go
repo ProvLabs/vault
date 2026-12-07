@@ -99,6 +99,10 @@ var (
 const (
 	// DefaultAumFeeBips is the default AUM fee rate in basis points (15 bps = 0.15%).
 	DefaultAumFeeBips = 15
+	// DefaultMaxAumFeeBips is the default ceiling on any vault's AUM fee rate in basis points (100 bps = 1%).
+	DefaultMaxAumFeeBips = 100
+	// AbsoluteMaxAumFeeBips is the highest value max_aum_fee_bips may take (10,000 bps = 100%).
+	AbsoluteMaxAumFeeBips = 10_000
 
 	// DefaultGovOnlyVaultCreation leaves vault creation open to any signer, so dev, docker,
 	// and testnet chains need no proposal. Mainnet enables the gate in genesis or by proposal.

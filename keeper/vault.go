@@ -12,6 +12,7 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	vestingexported "github.com/cosmos/cosmos-sdk/x/auth/vesting/exported"
 
 	markertypes "github.com/provenance-io/provenance/x/marker/types"
 )
@@ -33,6 +34,7 @@ type VaultAttributer interface {
 	GetMinSwapOutValue() string
 	GetMaxSwapInValue() string
 	GetMaxSwapOutValue() string
+	GetAuthority() string
 }
 
 // CreateVault creates a new vault and its corresponding share marker atomically.
@@ -40,8 +42,10 @@ type VaultAttributer interface {
 // The process involves:
 //  1. Creating and persisting a new VaultAccount and its lookup entries.
 //  2. Initializing the fee timeout queue for the new vault.
-//  3. Creating, finalizing, and activating a restricted marker for the vault's shares.
-//  4. Performing a pre-flight check against the principal path by calling
+//  3. Creating, finalizing, and activating a restricted marker for the vault's shares, or
+//     adopting a Proposed share marker the signer administers.
+//  4. Moving every balance already at the principal marker address into the vault account.
+//  5. Performing a pre-flight check against the principal path by calling
 //     SendRestrictionFn with vault.PrincipalMarkerAddress() to ensure the fee
 //     collection address is permissioned to receive the underlying asset.
 //
@@ -75,8 +79,13 @@ func (k *Keeper) CreateVault(ctx sdk.Context, attributes VaultAttributer) (*type
 		return nil, fmt.Errorf("failed to create vault account: %w", err)
 	}
 
-	if _, err = k.createVaultMarker(cacheCtx, vault.GetAddress(), vault.TotalShares.Denom); err != nil {
+	adopted, err := k.createVaultMarker(cacheCtx, vault.GetAddress(), vault.TotalShares.Denom, attributes.GetAuthority())
+	if err != nil {
 		return nil, fmt.Errorf("failed to create vault marker: %w", err)
+	}
+
+	if err = k.movePreexistingBalancesToVault(cacheCtx, vault); err != nil {
+		return nil, fmt.Errorf("failed to move preexisting balances to vault: %w", err)
 	}
 
 	if err = k.InitTotalValue(cacheCtx, vault); err != nil {
@@ -100,6 +109,9 @@ func (k *Keeper) CreateVault(ctx sdk.Context, attributes VaultAttributer) (*type
 	}
 
 	write()
+	if adopted {
+		k.emitEvent(ctx, types.NewEventShareMarkerAdopted(vault, attributes.GetAuthority()))
+	}
 	k.emitEvent(ctx, types.NewEventVaultCreated(vault))
 	return vault, nil
 }
@@ -141,8 +153,51 @@ func (k Keeper) availableBridgeMintCapacity(ctx sdk.Context, vault *types.VaultA
 	return available, nil
 }
 
+// vaultBaseAccount returns a new BaseAccount at vaultAddr, or the unused account already there with its account number.
+func (k *Keeper) vaultBaseAccount(ctx sdk.Context, vaultAddr sdk.AccAddress) (*authtypes.BaseAccount, error) {
+	existing := k.AuthKeeper.GetAccount(ctx, vaultAddr)
+	if existing == nil {
+		baseAccount, ok := k.AuthKeeper.NewAccount(ctx, authtypes.NewBaseAccountWithAddress(vaultAddr)).(*authtypes.BaseAccount)
+		if !ok {
+			return nil, fmt.Errorf("new account at %s is not a base account", vaultAddr.String())
+		}
+		return baseAccount, nil
+	}
+
+	if _, ok := existing.(types.VaultAccountI); ok {
+		return nil, fmt.Errorf("vault address already exists for %s", vaultAddr.String())
+	}
+	baseAccount, ok := unusedBaseAccount(existing)
+	if !ok {
+		return nil, fmt.Errorf("account at %s already exists and is not an unused base or vesting account", vaultAddr.String())
+	}
+	return baseAccount, nil
+}
+
+// unusedBaseAccount returns a BaseAccount with account's address and number when account is a
+// BaseAccount or SDK vesting account that has never signed and holds no delegations.
+//
+// A bank send or a vesting account message creates such an account without its owner's consent, so it
+// must not block vault creation. Replacing a vesting account unlocks coins only an outside account sent.
+func unusedBaseAccount(account sdk.AccountI) (*authtypes.BaseAccount, bool) {
+	if account.GetSequence() != 0 || account.GetPubKey() != nil {
+		return nil, false
+	}
+
+	switch acct := account.(type) {
+	case *authtypes.BaseAccount:
+		return acct, true
+	case vestingexported.VestingAccount:
+		if !acct.GetDelegatedFree().IsZero() || !acct.GetDelegatedVesting().IsZero() {
+			return nil, false
+		}
+		return authtypes.NewBaseAccount(account.GetAddress(), nil, account.GetAccountNumber(), 0), true
+	default:
+		return nil, false
+	}
+}
+
 // createVaultAccount creates and stores a new vault account and initializes its fee tracking.
-// It verifies that the vault address is available and not already associated with another account.
 func (k *Keeper) createVaultAccount(ctx sdk.Context, admin, shareDenom, underlyingAsset string, withdrawalDelay uint64, minSwapIn, minSwapOut, maxSwapIn, maxSwapOut string) (*types.VaultAccount, error) {
 	vaultAddr := types.GetVaultAddress(shareDenom)
 
@@ -151,8 +206,13 @@ func (k *Keeper) createVaultAccount(ctx sdk.Context, admin, shareDenom, underlyi
 		params = types.DefaultParams()
 	}
 
+	baseAccount, err := k.vaultBaseAccount(ctx, vaultAddr)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get vault base account: %w", err)
+	}
+
 	vault := types.NewVaultAccount(
-		authtypes.NewBaseAccountWithAddress(vaultAddr),
+		baseAccount,
 		admin,
 		shareDenom,
 		underlyingAsset,
@@ -167,20 +227,14 @@ func (k *Keeper) createVaultAccount(ctx sdk.Context, admin, shareDenom, underlyi
 	if err := vault.Validate(); err != nil {
 		return nil, fmt.Errorf("failed to validate vault account: %w", err)
 	}
+	if err := canonicalizeSwapLimits(vault); err != nil {
+		return nil, fmt.Errorf("failed to canonicalize swap limits: %w", err)
+	}
+	k.AuthKeeper.SetAccount(ctx, vault)
 
 	if err := k.SetVaultLookup(ctx, vault); err != nil {
 		return nil, fmt.Errorf("failed to store new vault: %w", err)
 	}
-
-	vaultAcc := k.AuthKeeper.GetAccount(ctx, vault.GetAddress())
-	if vaultAcc != nil {
-		if _, ok := vaultAcc.(types.VaultAccountI); ok {
-			return nil, fmt.Errorf("vault address already exists for %s", vaultAddr.String())
-		}
-		return nil, fmt.Errorf("account at %s already exists and is not a vault account", vaultAddr.String())
-	}
-	vaultAcc = k.AuthKeeper.NewAccount(ctx, vault).(types.VaultAccountI)
-	k.AuthKeeper.SetAccount(ctx, vaultAcc)
 
 	if err := k.SafeEnqueueFeeTimeout(ctx, vault); err != nil {
 		return nil, fmt.Errorf("failed to enqueue initial fee timeout: %w", err)
@@ -189,20 +243,118 @@ func (k *Keeper) createVaultAccount(ctx sdk.Context, admin, shareDenom, underlyi
 	return vault, nil
 }
 
-// createVaultMarker creates, finalizes, and activates the deposit-protected marker for the vault's share denomination.
-func (k *Keeper) createVaultMarker(ctx sdk.Context, markerManager sdk.AccAddress, shareDenom string) (*markertypes.MarkerAccount, error) {
+// canonicalizeSwapLimits rewrites the vault's four swap limits in canonical base-10 form.
+func canonicalizeSwapLimits(vault *types.VaultAccount) error {
+	limits := []struct {
+		field string
+		value *string
+	}{
+		{"min swap in value", &vault.MinSwapInValue},
+		{"min swap out value", &vault.MinSwapOutValue},
+		{"max swap in value", &vault.MaxSwapInValue},
+		{"max swap out value", &vault.MaxSwapOutValue},
+	}
+	for _, limit := range limits {
+		canonical, err := types.CanonicalIntString(limit.field, *limit.value)
+		if err != nil {
+			return err
+		}
+		*limit.value = canonical
+	}
+	return nil
+}
+
+// createVaultMarker creates, finalizes, and activates the deposit-protected marker for the vault's
+// share denomination, or adopts an existing one through adoptShareMarker and reports that it did.
+func (k *Keeper) createVaultMarker(ctx sdk.Context, markerManager sdk.AccAddress, shareDenom, signer string) (bool, error) {
+	shareMarker, err := newVaultShareMarker(markerManager, shareDenom)
+	if err != nil {
+		return false, fmt.Errorf("failed to build vault share marker for %q: %w", shareDenom, err)
+	}
+
+	if !k.MarkerKeeper.IsMarkerAccount(ctx, shareMarker.GetAddress()) {
+		if err = k.MarkerKeeper.AddFinalizeAndActivateMarker(ctx, shareMarker); err != nil {
+			return false, fmt.Errorf("failed to create and activate vault share marker: %w", err)
+		}
+		return false, nil
+	}
+
+	existing, err := k.MarkerKeeper.GetMarker(ctx, shareMarker.GetAddress())
+	if err != nil {
+		return false, fmt.Errorf("failed to get existing share marker for %q: %w", shareDenom, err)
+	}
+	if err = k.adoptShareMarker(ctx, existing, shareMarker, signer); err != nil {
+		return false, fmt.Errorf("failed to adopt existing share marker for %q: %w", shareDenom, err)
+	}
+	return true, nil
+}
+
+// movePreexistingBalancesToVault moves every balance already at the vault's principal marker address
+// into the vault account, so coins sent there before creation never back the vault's shares.
+//
+// Underlying becomes interest reserves and other denoms sit unused. Creation cost grows with the
+// number of denoms an outside account sent to the address.
+func (k *Keeper) movePreexistingBalancesToVault(ctx sdk.Context, vault *types.VaultAccount) error {
+	preexisting := k.BankKeeper.GetAllBalances(ctx, vault.PrincipalMarkerAddress())
+	if preexisting.IsZero() {
+		return nil
+	}
+	if err := k.BankKeeper.SendCoins(markertypes.WithBypass(ctx), vault.PrincipalMarkerAddress(), vault.GetAddress(), preexisting); err != nil {
+		return fmt.Errorf("failed to move %s from the principal of vault %s: %w", preexisting, vault.Address, err)
+	}
+	return nil
+}
+
+// adoptShareMarker replaces existing, a Proposed share marker that requires deposit access and that
+// signer holds admin access on, with
+// shareMarker at the same account number, then finalizes and activates it.
+//
+// The creator's grants, settings, net asset values, send deny entries, and account data are dropped.
+func (k *Keeper) adoptShareMarker(ctx sdk.Context, existing markertypes.MarkerAccountI, shareMarker *markertypes.MarkerAccount, signer string) error {
+	if existing.GetStatus() != markertypes.StatusProposed {
+		return fmt.Errorf("a marker with the share denomination %q already exists with status %s", existing.GetDenom(), existing.GetStatus())
+	}
+	if !existing.RequiresDepositAccess() {
+		return fmt.Errorf("proposed share marker %q does not require deposit access", existing.GetDenom())
+	}
+	signerAddr, err := sdk.AccAddressFromBech32(signer)
+	if err != nil {
+		return fmt.Errorf("failed to parse vault creation signer %q: %w", signer, err)
+	}
+	if !k.MarkerKeeper.HasAccess(ctx, existing.GetAddress(), signerAddr, markertypes.Access_Admin) {
+		return fmt.Errorf("signer %s does not have admin access on proposed share marker %q", signer, existing.GetDenom())
+	}
+	if err = shareMarker.SetAccountNumber(existing.GetAccountNumber()); err != nil {
+		return fmt.Errorf("failed to set share marker account number: %w", err)
+	}
+	k.MarkerKeeper.RemoveNetAssetValues(ctx, existing.GetAddress())
+	k.MarkerKeeper.ClearSendDeny(ctx, existing.GetAddress())
+	if err = k.AttrKeeper.SetAccountData(ctx, existing.GetAddress().String(), ""); err != nil {
+		return fmt.Errorf("failed to clear share marker account data: %w", err)
+	}
+	if err = k.MarkerKeeper.SetMarker(ctx, shareMarker); err != nil {
+		return fmt.Errorf("failed to replace share marker: %w", err)
+	}
+
+	if err = k.MarkerKeeper.FinalizeMarker(ctx, shareMarker.GetManager(), shareMarker.GetDenom()); err != nil {
+		return fmt.Errorf("failed to finalize adopted share marker: %w", err)
+	}
+	if err = k.MarkerKeeper.ActivateMarker(ctx, shareMarker.GetManager(), shareMarker.GetDenom()); err != nil {
+		return fmt.Errorf("failed to activate adopted share marker: %w", err)
+	}
+	return nil
+}
+
+// newVaultShareMarker builds the Proposed, deposit-protected share marker managed by the vault,
+// with mint, burn, withdraw, and deposit access granted to the vault only.
+func newVaultShareMarker(markerManager sdk.AccAddress, shareDenom string) (*markertypes.MarkerAccount, error) {
 	vaultShareMarkerAddress, err := markertypes.MarkerAddress(shareDenom)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get vault share marker address: %w", err)
 	}
 
-	if found := k.MarkerKeeper.IsMarkerAccount(ctx, vaultShareMarkerAddress); found {
-		return nil, fmt.Errorf("a marker with the share denomination %q already exists", shareDenom)
-	}
-
-	baseAccount := authtypes.NewBaseAccountWithAddress(vaultShareMarkerAddress)
 	newMarker := markertypes.NewMarkerAccount(
-		baseAccount,
+		authtypes.NewBaseAccountWithAddress(vaultShareMarkerAddress),
 		sdk.NewInt64Coin(shareDenom, Supply),
 		markerManager,
 		[]markertypes.AccessGrant{
@@ -224,11 +376,6 @@ func (k *Keeper) createVaultMarker(ctx sdk.Context, markerManager sdk.AccAddress
 		[]string{},
 	)
 	newMarker.SetRequireDepositAccess(true)
-
-	if err := k.MarkerKeeper.AddFinalizeAndActivateMarker(ctx, newMarker); err != nil {
-		return nil, fmt.Errorf("failed to create and activate vault share marker: %w", err)
-	}
-
 	return newMarker, nil
 }
 
@@ -238,7 +385,7 @@ func (k *Keeper) createVaultMarker(ctx sdk.Context, markerManager sdk.AccAddress
 // It performs the following steps:
 //  1. Retrieves the vault configuration for the given vault address.
 //  2. Verifies that swap-in is enabled for the vault.
-//  3. Reconciles the vault (interest and AUM fees) if due.
+//  3. Reconciles the vault (interest and AUM fees) if due, then rejects deposits that would push net TVV past MaxTotalValue.
 //  4. Resolves the vault share marker address.
 //  5. Validates that the provided underlying asset matches the vault’s configured underlying denom.
 //  6. Rejects the deposit when the depositor is on the underlying marker’s deny list.
@@ -289,6 +436,10 @@ func (k *Keeper) SwapIn(ctx sdk.Context, vaultAddr, recipient sdk.AccAddress, as
 		return nil, fmt.Errorf("failed to reconcile vault: %w", err)
 	}
 
+	if err = k.checkMaxTotalValue(ctx, *vault, asset); err != nil {
+		return nil, fmt.Errorf("failed to swap in: %w", err)
+	}
+
 	principalAddress := vault.PrincipalMarkerAddress()
 
 	shares, err := k.ConvertDepositToShares(ctx, *vault, asset)
@@ -305,6 +456,10 @@ func (k *Keeper) SwapIn(ctx sdk.Context, vaultAddr, recipient sdk.AccAddress, as
 
 	if !shares.Amount.IsPositive() {
 		return nil, fmt.Errorf("deposit %s is too small to mint shares for vault %s at the current share price", asset, vaultAddr.String())
+	}
+
+	if err := k.checkTotalSharesWithinMaxSupply(ctx, *vault, shares); err != nil {
+		return nil, fmt.Errorf("failed to swap in: %w", err)
 	}
 
 	if err := k.MarkerKeeper.MintCoin(ctx, vault.GetAddress(), shares); err != nil {
@@ -330,6 +485,37 @@ func (k *Keeper) SwapIn(ctx sdk.Context, vaultAddr, recipient sdk.AccAddress, as
 
 	k.emitEvent(ctx, types.NewEventSwapIn(vaultAddr.String(), recipient.String(), asset, shares))
 	return &shares, nil
+}
+
+// checkMaxTotalValue rejects a deposit that would push the vault's net TVV past its MaxTotalValue.
+// It compares against net TVV because that is the value the deposit is priced against.
+func (k *Keeper) checkMaxTotalValue(ctx sdk.Context, vault types.VaultAccount, deposit sdk.Coin) error {
+	if vault.MaxTotalValue == "" {
+		return nil
+	}
+	tvv, err := k.GetNetTVV(ctx, vault)
+	if err != nil {
+		return fmt.Errorf("failed to get net TVV: %w", err)
+	}
+	exceeds, err := vault.ExceedsMaxTotalValue(tvv, deposit.Amount)
+	if err != nil {
+		return fmt.Errorf("failed to check max total value: %w", err)
+	}
+	if exceeds {
+		return fmt.Errorf("deposit %s would raise total vault value %s past max total value %s for vault %s", deposit, tvv, vault.MaxTotalValue, vault.Address)
+	}
+	return nil
+}
+
+// checkTotalSharesWithinMaxSupply rejects a deposit whose minted shares would raise TotalShares past the x/marker max_supply.
+// It compares TotalShares instead of local supply so shares bridged to another chain keep the room they need to be minted back.
+func (k *Keeper) checkTotalSharesWithinMaxSupply(ctx sdk.Context, vault types.VaultAccount, shares sdk.Coin) error {
+	maxSupply := k.MarkerKeeper.GetMaxSupply(ctx)
+	totalShares := vault.TotalShares.Add(shares)
+	if totalShares.Amount.GT(maxSupply) {
+		return fmt.Errorf("minting %s would raise total shares to %s past marker max supply %s for vault %s", shares, totalShares.Amount, maxSupply, vault.Address)
+	}
+	return nil
 }
 
 // checkDepositDenyList rejects a depositor that is on the deny list of the deposited denom's marker.
@@ -559,8 +745,8 @@ func (k *Keeper) applyPausedState(ctx sdk.Context, vault *types.VaultAccount, re
 }
 
 // resumeVault clears the paused state, re-arms interest and fee accrual from the current
-// block time so the paused span is never charged, and emits EventVaultUnpaused. Shared by
-// UnpauseVault and RepriceVault; the caller authorizes the resume.
+// block time so the paused span is never charged, republishes the share NAV, and emits
+// EventVaultUnpaused. Shared by UnpauseVault and RepriceVault; the caller authorizes the resume.
 //
 // The total vault value it reports is read, not re-derived: everything done during the pause
 // folded its own change into the materialized total as it happened.
@@ -590,6 +776,8 @@ func (k *Keeper) resumeVault(ctx sdk.Context, vault *types.VaultAccount, authori
 	if err := k.SafeEnqueueFeeTimeout(ctx, vault); err != nil {
 		return fmt.Errorf("failed to enqueue vault fee timeout: %w", err)
 	}
+
+	k.refreshShareNav(ctx, vault)
 
 	k.emitEvent(ctx, types.NewEventVaultUnpaused(vault.Address, authority, sdk.NewCoin(vault.UnderlyingAsset, tvv)))
 
@@ -711,9 +899,13 @@ func (k *Keeper) UpdateVaultAUMFeeBips(ctx sdk.Context, vault *types.VaultAccoun
 	return nil
 }
 
-// SetMinSwapInValue updates the minimum swap-in value for a vault.
+// SetMinSwapInValue updates the minimum swap-in value for a vault, storing it in canonical base-10 form.
 func (k *Keeper) SetMinSwapInValue(ctx sdk.Context, vault *types.VaultAccount, minSwapIn string, authority string) error {
 	if err := types.ValidateSwapLimits(minSwapIn, vault.MaxSwapInValue); err != nil {
+		return fmt.Errorf("failed to set MinSwapIn: %w", err)
+	}
+	minSwapIn, err := types.CanonicalIntString("min swap in value", minSwapIn)
+	if err != nil {
 		return fmt.Errorf("failed to set MinSwapIn: %w", err)
 	}
 	if vault.MinSwapInValue == minSwapIn {
@@ -727,9 +919,13 @@ func (k *Keeper) SetMinSwapInValue(ctx sdk.Context, vault *types.VaultAccount, m
 	return nil
 }
 
-// SetMinSwapOutValue updates the minimum swap-out value for a vault.
+// SetMinSwapOutValue updates the minimum swap-out value for a vault, storing it in canonical base-10 form.
 func (k *Keeper) SetMinSwapOutValue(ctx sdk.Context, vault *types.VaultAccount, minSwapOut string, authority string) error {
 	if err := types.ValidateSwapLimits(minSwapOut, vault.MaxSwapOutValue); err != nil {
+		return fmt.Errorf("failed to set MinSwapOut: %w", err)
+	}
+	minSwapOut, err := types.CanonicalIntString("min swap out value", minSwapOut)
+	if err != nil {
 		return fmt.Errorf("failed to set MinSwapOut: %w", err)
 	}
 	if vault.MinSwapOutValue == minSwapOut {
@@ -743,9 +939,13 @@ func (k *Keeper) SetMinSwapOutValue(ctx sdk.Context, vault *types.VaultAccount, 
 	return nil
 }
 
-// SetMaxSwapInValue updates the maximum swap-in value for a vault.
+// SetMaxSwapInValue updates the maximum swap-in value for a vault, storing it in canonical base-10 form.
 func (k *Keeper) SetMaxSwapInValue(ctx sdk.Context, vault *types.VaultAccount, maxSwapIn string, authority string) error {
 	if err := types.ValidateSwapLimits(vault.MinSwapInValue, maxSwapIn); err != nil {
+		return fmt.Errorf("failed to set MaxSwapIn: %w", err)
+	}
+	maxSwapIn, err := types.CanonicalIntString("max swap in value", maxSwapIn)
+	if err != nil {
 		return fmt.Errorf("failed to set MaxSwapIn: %w", err)
 	}
 	if vault.MaxSwapInValue == maxSwapIn {
@@ -759,9 +959,13 @@ func (k *Keeper) SetMaxSwapInValue(ctx sdk.Context, vault *types.VaultAccount, m
 	return nil
 }
 
-// SetMaxSwapOutValue updates the maximum swap-out value for a vault.
+// SetMaxSwapOutValue updates the maximum swap-out value for a vault, storing it in canonical base-10 form.
 func (k *Keeper) SetMaxSwapOutValue(ctx sdk.Context, vault *types.VaultAccount, maxSwapOut string, authority string) error {
 	if err := types.ValidateSwapLimits(vault.MinSwapOutValue, maxSwapOut); err != nil {
+		return fmt.Errorf("failed to set MaxSwapOut: %w", err)
+	}
+	maxSwapOut, err := types.CanonicalIntString("max swap out value", maxSwapOut)
+	if err != nil {
 		return fmt.Errorf("failed to set MaxSwapOut: %w", err)
 	}
 	if vault.MaxSwapOutValue == maxSwapOut {
@@ -772,6 +976,27 @@ func (k *Keeper) SetMaxSwapOutValue(ctx sdk.Context, vault *types.VaultAccount, 
 		return fmt.Errorf("failed to set vault account: %w", err)
 	}
 	k.emitEvent(ctx, types.NewEventMaxSwapOutValueUpdated(vault.Address, authority, maxSwapOut))
+	return nil
+}
+
+// SetMaxTotalValue updates the net total vault value cap that swap-ins may reach.
+// The cap is stored in canonical form so equivalent inputs such as "0100" and "100" are not reported as changes.
+func (k *Keeper) SetMaxTotalValue(ctx sdk.Context, vault *types.VaultAccount, maxTotalValue string, authority string) error {
+	if err := types.ValidateSwapLimits("", maxTotalValue); err != nil {
+		return fmt.Errorf("failed to set MaxTotalValue: %w", err)
+	}
+	maxTotalValue, err := types.CanonicalIntString("max total value", maxTotalValue)
+	if err != nil {
+		return fmt.Errorf("failed to set MaxTotalValue: %w", err)
+	}
+	if vault.MaxTotalValue == maxTotalValue {
+		return nil
+	}
+	vault.MaxTotalValue = maxTotalValue
+	if err := k.SetVaultAccount(ctx, vault); err != nil {
+		return fmt.Errorf("failed to set vault account: %w", err)
+	}
+	k.emitEvent(ctx, types.NewEventMaxTotalValueUpdated(vault.Address, authority, maxTotalValue))
 	return nil
 }
 
@@ -798,9 +1023,9 @@ func (k *Keeper) AllowSwapOutAmount(ctx sdk.Context, assets sdk.Coin, vault type
 // checkLimit compares an underlying asset amount against the configured min/max limits.
 func checkLimit(amount sdkmath.Int, minStr, maxStr string) (bool, string, error) {
 	if minStr != "" {
-		minVal, ok := sdkmath.NewIntFromString(minStr)
-		if !ok {
-			return false, "", fmt.Errorf("failed to parse minimum limit: %s", minStr)
+		minVal, err := types.ParseIntString("minimum limit", minStr)
+		if err != nil {
+			return false, "", fmt.Errorf("failed to parse minimum limit: %w", err)
 		}
 		if !minVal.IsZero() && amount.LT(minVal) {
 			return false, "is below the minimum required value", nil
@@ -808,9 +1033,9 @@ func checkLimit(amount sdkmath.Int, minStr, maxStr string) (bool, string, error)
 	}
 
 	if maxStr != "" {
-		maxVal, ok := sdkmath.NewIntFromString(maxStr)
-		if !ok {
-			return false, "", fmt.Errorf("failed to parse maximum limit: %s", maxStr)
+		maxVal, err := types.ParseIntString("maximum limit", maxStr)
+		if err != nil {
+			return false, "", fmt.Errorf("failed to parse maximum limit: %w", err)
 		}
 		if !maxVal.IsZero() && amount.GT(maxVal) {
 			return false, "is above the maximum allowed value", nil

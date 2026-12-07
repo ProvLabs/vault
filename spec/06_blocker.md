@@ -144,7 +144,9 @@ This advances vaults from the **verification set**:
 2. **Transition each collected vault individually**, classified by whether it can cover the
    **forecast window** (see below):
 
-   * **Payable** → enqueue the next timeout (`SafeEnqueuePayoutTimeout`).
+   * **Payable** → enqueue the next timeout with `PeriodStart` preserved (`ReschedulePayoutTimeout`),
+     so a promotion that lands in a later block than the one that started the period still settles
+     the whole interval at the next reconcile.
    * **Depleted** → disable interest (`current_rate = "0"`; desired preserved).
    * **Unforecastable** (the payout-ability check itself errored, e.g. an unreadable NAV) → defer to
      the next timeout window with `PeriodStart` preserved, so a persistent error backs off to one

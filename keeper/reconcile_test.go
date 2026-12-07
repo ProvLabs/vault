@@ -1216,50 +1216,127 @@ func (s *TestSuite) TestKeeper_HandleReconciledVaults_RetainedEntryDoesNotStarve
 
 func (s *TestSuite) TestKeeper_promotePayableVault() {
 	v1 := NewVaultInfo(1)
-	testBlockTime := time.Now().UTC().Truncate(time.Second)
-	expectedTimeout := testBlockTime.Unix() + keeper.AutoReconcileTimeout
+	promotionTime := time.Now().UTC().Truncate(time.Second)
+	expectedTimeout := promotionTime.Unix() + keeper.AutoReconcileTimeout
 
 	tests := []struct {
-		name      string
-		setup     func() *types.VaultAccount
-		postCheck func(vault *types.VaultAccount)
+		name            string
+		periodStart     time.Time
+		unpersistable   bool
+		expectPromotion bool
 	}{
 		{
-			name: "payable vault is enqueued and leaves the verification set",
-			setup: func() *types.VaultAccount {
-				return createVaultWithInterest(s, v1, "0.1", testBlockTime.Unix(), 0, true, true)
-			},
-			postCheck: func(vault *types.VaultAccount) {
-				promoted, err := s.k.GetVault(s.ctx, vault.GetAddress())
-				s.Require().NoError(err, "GetVault should not error after promotion")
-				s.Assert().Equal(expectedTimeout, promoted.PeriodTimeout, "promoted vault should record the next payout timeout")
-				s.assertSinglePayoutTimeoutAt(vault.GetAddress(), expectedTimeout)
-				s.assertInPayoutVerificationQueue(vault.GetAddress(), false)
-			},
+			name:            "vault promoted in the block that started its period is enqueued and leaves the verification set",
+			periodStart:     promotionTime,
+			expectPromotion: true,
 		},
 		{
-			name: "vault that cannot be persisted stays in the verification set and is not enqueued",
-			setup: func() *types.VaultAccount {
-				vault := createVaultWithInterest(s, v1, "0.1", testBlockTime.Unix(), 0, true, true)
-				return s.requireUnpersistableVault(vault.GetAddress())
-			},
-			postCheck: func(vault *types.VaultAccount) {
-				unpromoted, err := s.k.GetVault(s.ctx, vault.GetAddress())
-				s.Require().NoError(err, "GetVault should not error after a failed promotion")
-				s.Assert().Zero(unpromoted.PeriodTimeout, "a failed promotion must not record a payout timeout")
-				s.Assert().Zero(s.countPayoutTimeoutsForVault(vault.GetAddress()), "a failed promotion must not enqueue a payout timeout")
-				s.assertInPayoutVerificationQueue(vault.GetAddress(), true)
-			},
+			name:            "vault promoted in a later block keeps its period start",
+			periodStart:     promotionTime.Add(-time.Hour),
+			expectPromotion: true,
+		},
+		{
+			name:            "vault that cannot be persisted stays in the verification set and is not enqueued",
+			periodStart:     promotionTime.Add(-time.Hour),
+			unpersistable:   true,
+			expectPromotion: false,
 		},
 	}
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
 			s.SetupTest()
-			s.ctx = s.ctx.WithBlockTime(testBlockTime)
-			vault := tc.setup()
+			s.ctx = s.ctx.WithBlockTime(tc.periodStart)
+			vault := createVaultWithInterest(s, v1, "0.1", 0, 0, true, true)
+			if tc.unpersistable {
+				vault = s.requireUnpersistableVault(vault.GetAddress())
+			}
+
+			s.ctx = s.ctx.WithBlockTime(promotionTime)
 			s.k.TestAccessor_promotePayableVault(s.T(), s.ctx, vault)
-			tc.postCheck(vault)
+
+			stored, err := s.k.GetVault(s.ctx, vault.GetAddress())
+			s.Require().NoError(err, "GetVault should not error after the promotion attempt")
+			s.Assert().Equal(tc.periodStart.Unix(), stored.PeriodStart, "a promotion attempt must never move the period start, or the interest accrued since it is lost")
+			s.assertInPayoutVerificationQueue(vault.GetAddress(), !tc.expectPromotion)
+
+			if !tc.expectPromotion {
+				s.Assert().Zero(stored.PeriodTimeout, "a failed promotion must not record a payout timeout")
+				s.Assert().Zero(s.countPayoutTimeoutsForVault(vault.GetAddress()), "a failed promotion must not enqueue a payout timeout")
+				return
+			}
+			s.Assert().Equal(expectedTimeout, stored.PeriodTimeout, "promoted vault should record the next payout timeout")
+			s.assertSinglePayoutTimeoutAt(vault.GetAddress(), expectedTimeout)
+		})
+	}
+}
+
+func (s *TestSuite) TestKeeper_HandleReconciledVaults_PromotionSettlesTheWholePeriod() {
+	v1 := NewVaultInfo(1)
+	periodStart := time.Now().UTC().Truncate(time.Second)
+	severalBlocks := 30 * time.Second
+
+	tests := []struct {
+		name                string
+		promotionDelay      time.Duration
+		failsInPeriodsBlock bool
+	}{
+		{
+			name:           "promotion in the block that started the period",
+			promotionDelay: 0,
+		},
+		{
+			name:           "promotion several blocks after the period started",
+			promotionDelay: severalBlocks,
+		},
+		{
+			name:                "promotion retried several blocks after a failed enqueue",
+			promotionDelay:      severalBlocks,
+			failsInPeriodsBlock: true,
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			s.ctx = s.ctx.WithBlockTime(periodStart)
+			createVaultWithInterest(s, v1, "0.1", 0, 0, true, true)
+
+			if tc.failsInPeriodsBlock {
+				s.requireUnpersistableVault(v1.vaultAddr)
+				s.Require().NoError(
+					s.k.TestAccessor_handleReconciledVaults(s.T(), s.ctx, keeper.MaxPayoutVerificationsPerBlock),
+					"handleReconciledVaults should not error while the vault cannot be persisted",
+				)
+				s.assertInPayoutVerificationQueue(v1.vaultAddr, true)
+				s.writeVaultDesiredRate(v1.vaultAddr, "0.1")
+			}
+
+			promotionTime := periodStart.Add(tc.promotionDelay)
+			s.ctx = s.ctx.WithBlockTime(promotionTime)
+			s.Require().NoError(
+				s.k.TestAccessor_handleReconciledVaults(s.T(), s.ctx, keeper.MaxPayoutVerificationsPerBlock),
+				"handleReconciledVaults should not error when promoting the vault",
+			)
+
+			payoutTimeout := promotionTime.Unix() + keeper.AutoReconcileTimeout
+			promoted, err := s.k.GetVault(s.ctx, v1.vaultAddr)
+			s.Require().NoError(err, "GetVault should not error after promotion")
+			s.Assert().Equal(periodStart.Unix(), promoted.PeriodStart, "promotion must preserve the period start")
+			s.assertInPayoutVerificationQueue(v1.vaultAddr, false)
+			s.assertSinglePayoutTimeoutAt(v1.vaultAddr, payoutTimeout)
+
+			markerAddr := markertypes.MustGetMarkerAddress(v1.shareDenom)
+			principalBefore := s.simApp.BankKeeper.GetBalance(s.ctx, markerAddr, v1.underlying.Denom)
+			interestForWholePeriod := s.expectedSettledInterest(promoted, principalBefore, payoutTimeout-periodStart.Unix())
+
+			s.ctx = s.ctx.WithBlockTime(time.Unix(payoutTimeout, 0).UTC())
+			s.Require().NoError(
+				s.k.TestAccessor_handleVaultInterestTimeouts(s.T(), s.ctx, keeper.MaxInterestTimeoutsPerBlock),
+				"handleVaultInterestTimeouts should not error at the payout timeout",
+			)
+
+			s.assertBalance(markerAddr, v1.underlying.Denom, principalBefore.Amount.Add(interestForWholePeriod))
 		})
 	}
 }

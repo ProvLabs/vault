@@ -940,14 +940,14 @@ func (k Keeper) transitionVerifiedVault(ctx sdk.Context, addr sdk.AccAddress) {
 	k.demoteDepletedVault(ctx, vault)
 }
 
-// promotePayableVault enqueues the next payout timeout for a vault that remains payable and clears its
-// verification entry in the same atomic write, so a failed enqueue leaves the vault queued for
-// verification on a later block.
+// promotePayableVault enqueues the next payout timeout for a vault that remains payable, preserving
+// PeriodStart, and clears its verification entry in the same atomic write, so a failed enqueue leaves
+// the vault queued for verification on a later block.
 func (k Keeper) promotePayableVault(ctx sdk.Context, vault *types.VaultAccount) {
 	cacheCtx, write := ctx.CacheContext()
 	v := vault.Clone()
 
-	if err := k.SafeEnqueuePayoutTimeout(cacheCtx, v); err != nil {
+	if err := k.ReschedulePayoutTimeout(cacheCtx, v, v.PeriodTimeout); err != nil {
 		k.getLogger(ctx).Error("failed to enqueue timeout, leaving vault in the payout verification set", "vault", v.GetAddress().String(), "err", err)
 		return
 	}

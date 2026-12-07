@@ -1,0 +1,1 @@
+* Preserve `PeriodStart` when a payable vault is promoted out of the `PayoutVerificationSet`, so a promotion that lands in a later block than the one that started the period no longer drops the interest accrued in between [#124](https://github.com/ProvLabs/vault-internal/issues/124).

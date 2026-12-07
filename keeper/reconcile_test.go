@@ -1341,6 +1341,83 @@ func (s *TestSuite) TestKeeper_HandleReconciledVaults_PromotionSettlesTheWholePe
 	}
 }
 
+func (s *TestSuite) TestKeeper_HandleReconciledVaults_PromotionForecastCoversElapsedPeriod() {
+	v1 := NewVaultInfo(1)
+	interestRate := "0.1"
+	periodStart := time.Now().UTC().Truncate(time.Second)
+	sixHours := 6 * time.Hour
+	forecastDay := int64(keeper.AutoReconcilePayoutDuration)
+	elapsedPlusForecastDay := int64(sixHours/time.Second) + forecastDay
+
+	tests := []struct {
+		name            string
+		promotionDelay  time.Duration
+		reservesCover   int64
+		reservesShortBy int64
+		expectPromoted  bool
+	}{
+		{
+			name:           "promotion in the block that started the period needs only the forecast day",
+			promotionDelay: 0,
+			reservesCover:  forecastDay,
+			expectPromoted: true,
+		},
+		{
+			name:           "late promotion with reserves for only the forecast day is demoted",
+			promotionDelay: sixHours,
+			reservesCover:  forecastDay,
+			expectPromoted: false,
+		},
+		{
+			name:            "late promotion one unit short of the elapsed period plus the forecast day is demoted",
+			promotionDelay:  sixHours,
+			reservesCover:   elapsedPlusForecastDay,
+			reservesShortBy: 1,
+			expectPromoted:  false,
+		},
+		{
+			name:           "late promotion with reserves for the elapsed period plus the forecast day is promoted",
+			promotionDelay: sixHours,
+			reservesCover:  elapsedPlusForecastDay,
+			expectPromoted: true,
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			s.ctx = s.ctx.WithBlockTime(periodStart)
+			vault := createVaultWithInterest(s, v1, interestRate, 0, 0, false, true)
+
+			reserves := s.expectedSettledInterest(vault, v1.underlying, tc.reservesCover).SubRaw(tc.reservesShortBy)
+			s.Require().NoError(
+				FundAccount(s.ctx, s.simApp, v1.vaultAddr, sdk.NewCoins(sdk.NewCoin(v1.underlying.Denom, reserves))),
+				"failed to fund vault %s with reserves covering %d seconds of interest", v1.vaultAddr, tc.reservesCover,
+			)
+
+			promotionTime := periodStart.Add(tc.promotionDelay)
+			s.ctx = s.ctx.WithBlockTime(promotionTime)
+			s.Require().NoError(
+				s.k.TestAccessor_handleReconciledVaults(s.T(), s.ctx, keeper.MaxPayoutVerificationsPerBlock),
+				"handleReconciledVaults should not error when transitioning the vault",
+			)
+
+			transitioned, err := s.k.GetVault(s.ctx, v1.vaultAddr)
+			s.Require().NoError(err, "GetVault should not error after the verification transition")
+			s.assertInPayoutVerificationQueue(v1.vaultAddr, false)
+			s.Assert().Equal(periodStart.Unix(), transitioned.PeriodStart, "the verification transition must preserve the period start")
+			s.Assert().Equal(interestRate, transitioned.DesiredInterestRate, "the verification transition must preserve the desired rate")
+
+			if tc.expectPromoted {
+				s.Assert().Equal(interestRate, transitioned.CurrentInterestRate, "a vault that affords the forecast window should keep its current rate")
+				s.assertSinglePayoutTimeoutAt(v1.vaultAddr, promotionTime.Unix()+keeper.AutoReconcileTimeout)
+				return
+			}
+			s.Assert().Equal(types.ZeroInterestRate, transitioned.CurrentInterestRate, "a vault that cannot afford the forecast window should have its current rate zeroed")
+		})
+	}
+}
+
 func (s *TestSuite) TestKeeper_demoteDepletedVault() {
 	v1 := NewVaultInfo(1)
 	initialRate := "0.1"

@@ -117,6 +117,18 @@ func appliedInterestWindow(vault *types.VaultAccount, blockTime int64) int64 {
 	return blockTime - vault.PeriodStart
 }
 
+// promotionForecastWindow returns the seconds of interest a vault promoted at blockTime must afford:
+// the period already accrued plus AutoReconcilePayoutDuration.
+//
+// The accrued seconds are included because promotion preserves PeriodStart, so the next payout
+// timeout settles them along with the window ahead.
+func promotionForecastWindow(vault *types.VaultAccount, blockTime int64) int64 {
+	if !interestPeriodElapsed(vault, blockTime) {
+		return AutoReconcilePayoutDuration
+	}
+	return appliedInterestWindow(vault, blockTime) + AutoReconcilePayoutDuration
+}
+
 // feePeriodElapsed reports whether an AUM fee accrual is due for the vault at blockTime.
 func feePeriodElapsed(vault *types.VaultAccount, blockTime int64) bool {
 	return vault.FeePeriodStart != 0 && blockTime > vault.FeePeriodStart
@@ -925,7 +937,7 @@ func (k Keeper) transitionVerifiedVault(ctx sdk.Context, addr sdk.AccAddress) {
 		return
 	}
 
-	canPay, err := k.CanPayInterestDuration(ctx, vault, AutoReconcilePayoutDuration)
+	canPay, err := k.CanPayInterestDuration(ctx, vault, promotionForecastWindow(vault, ctx.BlockTime().Unix()))
 	if err != nil {
 		k.getLogger(ctx).Error("failed to check payout ability, deferring to the next timeout window", "vault", addr.String(), "err", err)
 		k.deferPayoutVerification(ctx, vault)

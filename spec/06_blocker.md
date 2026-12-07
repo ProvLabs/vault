@@ -248,7 +248,9 @@ Any non-zero delay also carries a jitter of `request_id % SwapOutRetryJitterSpre
 
 * **AutoReconcilePayoutDuration = 24 hours**
   Used when deciding if a vault remains **payable**.
-  `handleReconciledVaults` classifies each vault with `CanPayInterestDuration` over this window:
+  `handleReconciledVaults` classifies each vault with `CanPayInterestDuration` over this window plus
+  the seconds already accrued since `PeriodStart`, because promotion preserves `PeriodStart` and the
+  next payout timeout settles both:
 
   * **Positive interest** → must have reserves ≥ forecasted interest.
   * **Negative interest** → principal must be > 0.

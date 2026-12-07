@@ -128,12 +128,12 @@ func feeAccrualMovesNetValue(vault *types.VaultAccount, blockTime int64) bool {
 	return vault.AumFeeBips != 0 && feePeriodElapsed(vault, blockTime)
 }
 
-// refreshShareNav republishes the mirrored share NAV after an ABCI reconcile moved the vault's net
-// total vault value. The mirror is informational, so a failure is logged rather than returned and
-// cannot roll back the transfer that already succeeded in the same cache context.
+// refreshShareNav republishes the mirrored share NAV after an ABCI reconcile or a resume moved the
+// vault's net total vault value. The mirror is informational, so a failure is logged rather than
+// returned and cannot roll back the state change that already succeeded in the same context.
 func (k Keeper) refreshShareNav(ctx sdk.Context, vault *types.VaultAccount) {
 	if err := k.publishShareNav(ctx, vault); err != nil {
-		k.getLogger(ctx).Error("failed to publish share NAV after reconcile",
+		k.getLogger(ctx).Error("failed to refresh share NAV mirror",
 			"vault", vault.GetAddress().String(),
 			"err", err,
 		)
@@ -219,6 +219,9 @@ func (k Keeper) publishShareNav(ctx sdk.Context, vault *types.VaultAccount) erro
 	vaultMarker, err := k.MarkerKeeper.GetMarker(ctx, vault.PrincipalMarkerAddress())
 	if err != nil {
 		return fmt.Errorf("failed to get principal marker: %w", err)
+	}
+	if vaultMarker == nil {
+		return fmt.Errorf("principal marker %s not found", vault.PrincipalMarkerAddress())
 	}
 	if !vault.TotalShares.IsPositive() {
 		var existing *markertypes.NetAssetValue

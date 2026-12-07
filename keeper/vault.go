@@ -745,8 +745,8 @@ func (k *Keeper) applyPausedState(ctx sdk.Context, vault *types.VaultAccount, re
 }
 
 // resumeVault clears the paused state, re-arms interest and fee accrual from the current
-// block time so the paused span is never charged, and emits EventVaultUnpaused. Shared by
-// UnpauseVault and RepriceVault; the caller authorizes the resume.
+// block time so the paused span is never charged, republishes the share NAV, and emits
+// EventVaultUnpaused. Shared by UnpauseVault and RepriceVault; the caller authorizes the resume.
 //
 // The total vault value it reports is read, not re-derived: everything done during the pause
 // folded its own change into the materialized total as it happened.
@@ -776,6 +776,8 @@ func (k *Keeper) resumeVault(ctx sdk.Context, vault *types.VaultAccount, authori
 	if err := k.SafeEnqueueFeeTimeout(ctx, vault); err != nil {
 		return fmt.Errorf("failed to enqueue vault fee timeout: %w", err)
 	}
+
+	k.refreshShareNav(ctx, vault)
 
 	k.emitEvent(ctx, types.NewEventVaultUnpaused(vault.Address, authority, sdk.NewCoin(vault.UnderlyingAsset, tvv)))
 

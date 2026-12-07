@@ -7310,6 +7310,136 @@ func (s *TestSuite) TestMsgServer_RepriceVault_ContinuationAcrossBatches() {
 	}
 }
 
+func (s *TestSuite) TestMsgServer_ResumeRepublishesShareNav() {
+	underlying := "under"
+	share := "vaultshares"
+	heldDenom := "rwa"
+	vaultAddr := types.GetVaultAddress(share)
+	navAuthority := sdk.AccAddress("navAuthorityAddr____")
+	stalePrice := sdk.NewInt64Coin(underlying, 1)
+
+	const (
+		seedPrice     = 2
+		restatedPrice = 4
+		heldAmount    = 1_000
+		shareSupply   = 1_000_000
+		staleVolume   = uint64(1)
+	)
+
+	tests := []struct {
+		name            string
+		resumeOnReprice bool
+		unpauseAfter    bool
+		expectRefreshed bool
+	}{
+		{
+			name:            "RepriceVault with resume publishes the restated share value in the same block",
+			resumeOnReprice: true,
+			expectRefreshed: true,
+		},
+		{
+			name:            "UnpauseVault after a paused reprice publishes the restated share value in the same block",
+			unpauseAfter:    true,
+			expectRefreshed: true,
+		},
+		{
+			name:            "RepriceVault without resume leaves the mirror alone while the vault stays paused",
+			expectRefreshed: false,
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.SetupTest()
+			msgServer := keeper.NewMsgServer(s.simApp.VaultKeeper)
+
+			vault := s.setupHeldNAVVault(underlying, share, heldDenom, sdk.NewInt64Coin(underlying, seedPrice), 1, heldAmount)
+			shares := sdk.NewInt64Coin(share, shareSupply)
+			s.Require().NoError(s.k.MarkerKeeper.MintCoin(s.ctx, vault.GetAddress(), shares), "minting %s should succeed for vault %s", shares, vaultAddr)
+			vault.TotalShares = shares
+			s.Require().NoError(s.k.SetVaultAccount(s.ctx, vault), "persisting the share supply on vault %s should succeed", vaultAddr)
+			s.setVaultAumFeeBips(vaultAddr, 0)
+			s.setNAVAuthority(vaultAddr, navAuthority.String())
+			s.seedShareNav(vault, stalePrice, staleVolume)
+
+			staged, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get staged vault %s", vaultAddr)
+			s.Require().Equal(types.ZeroInterestRate, staged.CurrentInterestRate, "the staged vault must accrue no interest so no reconcile can refresh the mirror")
+			s.Require().Zero(staged.AumFeeBips, "the staged vault must charge no AUM fee so no reconcile can refresh the mirror")
+
+			_, err = msgServer.PauseVault(s.ctx, &types.MsgPauseVaultRequest{
+				Authority:    navAuthority.String(),
+				VaultAddress: vaultAddr.String(),
+				Reason:       "repricing",
+			})
+			s.Require().NoError(err, "the NAV authority should be able to open its own pause window")
+
+			_, err = msgServer.RepriceVault(s.ctx, &types.MsgRepriceVaultRequest{
+				Signer:       navAuthority.String(),
+				VaultAddress: vaultAddr.String(),
+				Navs: []types.NAVUpdate{
+					{Denom: heldDenom, Price: sdk.NewInt64Coin(underlying, restatedPrice), Volume: sdkmath.NewInt(1), Source: "oracle"},
+				},
+				Resume: tc.resumeOnReprice,
+			})
+			s.Require().NoError(err, "RepriceVault should restate %s with resume=%t", heldDenom, tc.resumeOnReprice)
+
+			if tc.unpauseAfter {
+				_, err = msgServer.UnpauseVault(s.ctx, &types.MsgUnpauseVaultRequest{
+					Authority:    s.adminAddr.String(),
+					VaultAddress: vaultAddr.String(),
+				})
+				s.Require().NoError(err, "the admin should be able to unpause vault %s after the reprice", vaultAddr)
+			}
+
+			after, err := s.k.GetVault(s.ctx, vaultAddr)
+			s.Require().NoError(err, "should get vault %s after the reprice", vaultAddr)
+			s.Require().Equal(tc.expectRefreshed, !after.Paused, "vault live state after the reprice")
+
+			if !tc.expectRefreshed {
+				stored := s.requireShareNav(after)
+				s.Assert().Equal(stalePrice.String(), stored.Price.String(), "a paused vault still values at its frozen snapshot, so the mirror must not be republished")
+				s.Assert().Equal(staleVolume, stored.Volume, "a paused vault must not republish the mirror volume")
+				return
+			}
+
+			netTVV, err := s.k.GetNetTVV(s.ctx, *after)
+			s.Require().NoError(err, "should compute net TVV for resumed vault %s", vaultAddr)
+			s.Require().Equal(int64(heldAmount*restatedPrice), netTVV.Int64(), "resumed net TVV should value the held asset at the restated price")
+			s.assertShareNavMirrorsNetTVV(after)
+		})
+	}
+}
+
+func (s *TestSuite) TestMsgServer_UnpauseVault_ShareNavPublishFailureDoesNotBlockResume() {
+	underlying := "under"
+	share := "vaultshares"
+	vaultAddr := types.GetVaultAddress(share)
+	msgServer := keeper.NewMsgServer(s.simApp.VaultKeeper)
+
+	vault := s.setupBaseVault(underlying, share)
+	_, err := msgServer.PauseVault(s.ctx, &types.MsgPauseVaultRequest{
+		Authority:    s.adminAddr.String(),
+		VaultAddress: vaultAddr.String(),
+		Reason:       "maintenance",
+	})
+	s.Require().NoError(err, "pause should not error")
+
+	shareMarker := s.simApp.AccountKeeper.GetAccount(s.ctx, vault.PrincipalMarkerAddress())
+	s.Require().NotNil(shareMarker, "the share marker account should exist before it is removed")
+	s.simApp.AccountKeeper.RemoveAccount(s.ctx, shareMarker)
+
+	_, err = msgServer.UnpauseVault(s.ctx, &types.MsgUnpauseVaultRequest{
+		Authority:    s.adminAddr.String(),
+		VaultAddress: vaultAddr.String(),
+	})
+	s.Require().NoError(err, "a share NAV publication failure must be logged, not returned, so the vault still resumes")
+
+	resumed, err := s.k.GetVault(s.ctx, vaultAddr)
+	s.Require().NoError(err, "should get vault %s after unpausing", vaultAddr)
+	s.Assert().False(resumed.Paused, "the vault should be live even though its share NAV could not be published")
+}
+
 func (s *TestSuite) TestMsgServer_RepriceVault_Failures() {
 	underlying := "under"
 	share := "vaultshares"

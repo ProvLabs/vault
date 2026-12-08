@@ -1,1 +1,0 @@
-* A vault promoted out of the `PayoutVerificationSet` in a later block than the one that started its period must now afford the accrued seconds as well as the 24 hour forecast, so a vault that earlier versions promoted can instead have its current rate zeroed [PR 275](https://github.com/provlabs/vault/pull/275).

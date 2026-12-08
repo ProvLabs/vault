@@ -1,1 +1,0 @@
-* Replaced `interest.CalculateInterestEarned` and `interest.CalculateAUMFee` with `CalculateInterestEarnedDec` and `CalculateAUMFeeDec`, which return the untruncated `sdkmath.LegacyDec` accrual for callers to fold with `interest.FoldRemainder`, and removed `Keeper.CalculateAccruedAUMFeePayment` [PR 275](https://github.com/provlabs/vault/pull/275).
